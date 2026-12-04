@@ -2,8 +2,8 @@
 #   brew tap simd3v/facet https://github.com/Simd3v/facet
 #   brew install --HEAD facet
 #
-#   export FACET_DSN='postgresql://…'
 #   facet start
+#   (link business Postgres in the UI onboarding)
 class Facet < Formula
   desc "Governed Postgres access for AI tools"
   homepage "https://github.com/Simd3v/facet"
@@ -31,10 +31,10 @@ class Facet < Formula
 
   def caveats
     <<~EOS
-      Point Facet at your Postgres, then start API + UI in one terminal:
+      Start Facet, then link your business Postgres in the UI onboarding.
+      Control-plane state defaults to SQLite (leave FACET_APP_DSN unset).
 
         export FACET_SECRET="$(openssl rand -hex 32)"
-        export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'
         facet start
 
       UI:  http://127.0.0.1:3000

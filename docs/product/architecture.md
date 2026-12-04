@@ -29,7 +29,7 @@ In the default OSS deployment, **one process** (`facet server`) serves the contr
 
 | | App database | Business database |
 | --- | --- | --- |
-| Env | omit `FACET_APP_DSN` (SQLite) or set it | `FACET_DSN`, `FACET_RUNTIME_DSN` |
+| Env / UI | omit `FACET_APP_DSN` (SQLite) or set it | Link in UI (or optional `FACET_DSN` / `FACET_RUNTIME_DSN`) |
 | Contents | People, sessions, PATs, policy bundle, audit | Your schemas and tables |
 | Facet writes? | Yes (its own tables) | No business rows; only roles / grants / RLS DDL when you apply native policy |
 

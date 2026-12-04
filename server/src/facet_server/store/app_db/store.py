@@ -24,9 +24,12 @@ from facet_server.store.app_db.models import (
     NotificationRow,
     PolicyBundleRow,
     SessionRow,
+    SettingRow,
     UsageEventRow,
     UserRow,
 )
+
+BUSINESS_DSN_KEY = "business_dsn"
 
 
 def empty_bundle() -> ConfigBundle:
@@ -269,6 +272,30 @@ class AppStore(PolicyStore, AuditSink, UsageMeter):
     def save_bundle_now(self) -> None:
         """Persist in-memory bundle mutations (exposures, matrix, schemas)."""
         self._persist_bundle(self.bundle.workspace.workspace_id, self.bundle.model_dump())
+
+    def get_business_dsn(self) -> str | None:
+        """Business Postgres URL linked via the UI (or last saved)."""
+        with self._session() as db:
+            row = db.get(SettingRow, BUSINESS_DSN_KEY)
+            if row is None:
+                return None
+            value = (row.value or "").strip()
+            return value or None
+
+    def set_business_dsn(self, dsn: str | None) -> None:
+        """Persist or clear the linked business Postgres URL."""
+        with self._session() as db:
+            row = db.get(SettingRow, BUSINESS_DSN_KEY)
+            if not dsn:
+                if row is not None:
+                    db.delete(row)
+                    db.commit()
+                return
+            if row is None:
+                db.add(SettingRow(key=BUSINESS_DSN_KEY, value=dsn))
+            else:
+                row.value = dsn
+            db.commit()
 
     async def emit(self, event: dict[str, Any]) -> None:
         event = {**event, "ts": time.time()}

@@ -1,5 +1,5 @@
-# Bring your own Postgres. Runs API + control-plane UI.
-# Copy .env.app.example → .env and set FACET_DSN (and secrets).
+# Runs API + control-plane UI. Link your business Postgres in the UI onboarding.
+# Copy .env.app.example → .env and set secrets (FACET_DSN is optional).
 #
 #   docker compose -f docker-compose.app.yml --env-file .env up --build
 

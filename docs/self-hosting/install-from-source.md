@@ -10,7 +10,8 @@ cd facet
 uv sync --all-packages --extra dev
 
 cp .env.example .env
-# Edit .env - FACET_SECRET, FACET_DSN, FACET_RUNTIME_DSN, FACET_CORS_ORIGINS, admin bootstrap
+# Edit .env - FACET_SECRET, admin bootstrap, FACET_CORS_ORIGINS
+# (link business Postgres in the UI; FACET_DSN is optional)
 set -a && source .env && set +a
 ```
 

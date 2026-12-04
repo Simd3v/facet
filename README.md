@@ -15,7 +15,7 @@ Let anyone ask your database from Claude or Cursor - and only ever send the mode
 
 ## Get started
 
-Point Facet at **your** Postgres, then bring up the API and UI. Pick one path.
+Bring up the API and UI, then **link your business Postgres in the UI** onboarding. Facet control-plane state (users, policies, audit) uses **SQLite by default** - no second database required to start. Set `FACET_APP_DSN` later if you want that state on Postgres too.
 
 ### Docker
 
@@ -23,7 +23,8 @@ Point Facet at **your** Postgres, then bring up the API and UI. Pick one path.
 git clone https://github.com/Simd3v/facet.git
 cd facet/deploy/compose
 cp .env.app.example .env
-# Set FACET_SECRET, FACET_DSN (your database), and admin password in .env
+# Edit .env: FACET_SECRET and FACET_ADMIN_PASSWORD
+# Leave FACET_APP_DSN unset → SQLite on the facet-data volume
 
 docker compose -f docker-compose.app.yml --env-file .env up --build
 ```
@@ -33,18 +34,17 @@ Then open:
 - UI: [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API: [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health)
 
-Sign in, link the database if needed, choose what to share, connect an AI client.
-
-After a release tag you can swap the API `build:` for `image: ghcr.io/simd3v/facet:latest` in the Compose file.
+Sign in, paste your Postgres URL in onboarding, choose what to share, connect an AI client.
 
 ### Homebrew (macOS)
+
+Needs [uv](https://github.com/astral-sh/uv) and Node (Homebrew installs Node; uv is recommended by the formula).
 
 ```bash
 brew tap simd3v/facet https://github.com/Simd3v/facet
 brew install --HEAD facet
 
 export FACET_SECRET="$(openssl rand -hex 32)"
-export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'
 facet start
 ```
 
@@ -53,7 +53,7 @@ Then open:
 - UI: [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API: [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health)
 
-Sign in, link the database if needed, choose what to share, connect an AI client.
+Sign in, paste your Postgres URL in onboarding, choose what to share, connect an AI client.
 
 Production hardening: **[Self-hosting guide](./docs/self-hosting/README.md)**.
 

@@ -96,3 +96,15 @@ class NotificationRow(Base):
     read: Mapped[int] = mapped_column(Integer, default=0, index=True)
     created_at: Mapped[float] = mapped_column(Float, index=True)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class SettingRow(Base):
+    """Key/value settings persisted with control-plane state (e.g. linked business DSN)."""
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

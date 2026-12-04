@@ -9,8 +9,8 @@ Environment variables for `facet server` / the Docker image.
 | `FACET_APP_DSN` | No | App/control-plane Postgres URL. **Unset** → SQLite at `$FACET_DATA_DIR/facet.db`. |
 | `FACET_ADMIN_EMAIL` | First boot only | First admin email when the users table is empty. |
 | `FACET_ADMIN_PASSWORD` | First boot only | First admin password when the users table is empty. Ignored after users exist. |
-| `FACET_DSN` | For business DB | Privileged URL used to link DB and apply native roles/grants/RLS. |
-| `FACET_RUNTIME_DSN` | Recommended | Restricted runtime role for AI queries. If unset, falls back to `FACET_DSN` (too privileged for production). |
+| `FACET_DSN` | No | Optional pre-seed / ops override for the business DB. Normal path: paste the URL in UI onboarding (saved in app state). |
+| `FACET_RUNTIME_DSN` | Recommended in prod | Restricted runtime role for AI queries. If unset, falls back to the linked business DSN (too privileged for production). |
 | `FACET_CORS_ORIGINS` | Production | Comma-separated UI origins. Defaults include `http://127.0.0.1:3000` and `http://localhost:3000`. Do not use `*` in production. |
 | `FACET_LOGIN_MAX_ATTEMPTS` | No | Max login tries per email/IP in the window (default `20`; `0` disables). |
 | `FACET_LOGIN_WINDOW_SEC` | No | Rate-limit window in seconds (default `60`). Prefer proxy rate limits for internet exposure. |

@@ -878,6 +878,8 @@ def create_app(
         app.state.runtime.dsn = dsn
         app.state.runtime.pg = pg
         app.state.engine.pg = pg
+        # Survive restarts without requiring FACET_DSN in the environment.
+        app.state.store.set_business_dsn(dsn)
         return {
             "ok": True,
             "postgres": True,

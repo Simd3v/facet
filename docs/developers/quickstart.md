@@ -6,7 +6,7 @@ Run the control plane against **your** Postgres, then open the UI.
 
 - Python **3.11+** and [uv](https://github.com/astral-sh/uv)
 - Node **22**
-- A reachable Postgres database (`FACET_DSN`)
+- A reachable Postgres database to link in the UI (optional `FACET_DSN` env override)
 
 ## 1. API + gateway
 
@@ -16,7 +16,6 @@ cd facet
 uv sync --all-packages --extra dev
 
 export FACET_SECRET="$(openssl rand -hex 32)"
-export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'
 uv run --package facet-server facet server --host 127.0.0.1 --port 8080
 ```
 
