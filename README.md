@@ -42,6 +42,7 @@ Needs [uv](https://github.com/astral-sh/uv) and Node (Homebrew installs Node; uv
 
 ```bash
 brew tap simd3v/facet https://github.com/Simd3v/facet
+brew trust simd3v/facet   # required for third-party taps on recent Homebrew
 brew install --HEAD facet
 
 export FACET_SECRET="$(openssl rand -hex 32)"

@@ -1,5 +1,6 @@
 # Homebrew formula (tap this repo):
 #   brew tap simd3v/facet https://github.com/Simd3v/facet
+#   brew trust simd3v/facet
 #   brew install --HEAD facet
 #
 #   facet start
@@ -39,6 +40,9 @@ class Facet < Formula
 
       UI:  http://127.0.0.1:3000
       API: http://127.0.0.1:8080/health
+
+      If install failed with "untrusted tap", run:
+        brew trust simd3v/facet
     EOS
 
   end
