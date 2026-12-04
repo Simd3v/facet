@@ -2,12 +2,14 @@
 FROM python:3.12-slim AS build
 WORKDIR /src
 RUN pip install --no-cache-dir uv
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
 COPY core core
 COPY gateway gateway
 COPY server server
 COPY ext ext
-RUN uv sync --all-packages --no-dev
+# Non-editable: runtime stage copies sources to /app, so editable /src paths break.
+# --frozen: honor uv.lock (unpinned resolve pulled otel 1.46, which breaks FastAPI telemetry).
+RUN uv sync --frozen --all-packages --no-dev --no-editable
 
 FROM python:3.12-slim
 RUN useradd -u 10001 -m facet && apt-get update && apt-get install -y --no-install-recommends libpq5 && rm -rf /var/lib/apt/lists/*

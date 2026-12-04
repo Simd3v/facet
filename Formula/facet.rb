@@ -31,7 +31,8 @@ class Facet < Formula
 
   def caveats
     <<~EOS
-      Point Facet at your Postgres, then start API + UI in one terminal:
+      FACET_DSN is your business Postgres (required).
+      Control-plane state defaults to SQLite (leave FACET_APP_DSN unset).
 
         export FACET_SECRET="$(openssl rand -hex 32)"
         export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'

@@ -15,7 +15,9 @@ Let anyone ask your database from Claude or Cursor - and only ever send the mode
 
 ## Get started
 
-Point Facet at **your** Postgres, then bring up the API and UI. Pick one path.
+You need **your own Postgres** for company data (`FACET_DSN`). Facet also keeps its own control-plane state (users, policies, audit): **SQLite by default** on a local data volume / directory. You do not need a second Postgres for a first install; set `FACET_APP_DSN` later if you want that state on Postgres too.
+
+Then bring up the API and UI. Pick one path.
 
 ### Docker
 
@@ -23,7 +25,10 @@ Point Facet at **your** Postgres, then bring up the API and UI. Pick one path.
 git clone https://github.com/Simd3v/facet.git
 cd facet/deploy/compose
 cp .env.app.example .env
-# Set FACET_SECRET, FACET_DSN (your database), and admin password in .env
+# Required: FACET_SECRET, FACET_ADMIN_PASSWORD, FACET_DSN (your business Postgres)
+# Leave FACET_APP_DSN unset → control-plane state uses SQLite on the facet-data volume
+# On Docker Desktop / OrbStack, host DB is often:
+# FACET_DSN=postgresql://USER:PASSWORD@host.docker.internal:5432/YOUR_DB
 
 docker compose -f docker-compose.app.yml --env-file .env up --build
 ```
@@ -33,18 +38,19 @@ Then open:
 - UI: [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API: [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health)
 
-Sign in, link the database if needed, choose what to share, connect an AI client.
-
-After a release tag you can swap the API `build:` for `image: ghcr.io/simd3v/facet:latest` in the Compose file.
+Sign in, confirm the database link, choose what to share, connect an AI client.
 
 ### Homebrew (macOS)
+
+Needs [uv](https://github.com/astral-sh/uv) and Node (Homebrew installs Node; uv is recommended by the formula).
 
 ```bash
 brew tap simd3v/facet https://github.com/Simd3v/facet
 brew install --HEAD facet
 
 export FACET_SECRET="$(openssl rand -hex 32)"
-export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'
+export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'   # business Postgres
+# FACET_APP_DSN unset → SQLite under the Facet data directory (default)
 facet start
 ```
 
@@ -53,7 +59,7 @@ Then open:
 - UI: [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API: [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health)
 
-Sign in, link the database if needed, choose what to share, connect an AI client.
+Sign in, confirm the database link, choose what to share, connect an AI client.
 
 Production hardening: **[Self-hosting guide](./docs/self-hosting/README.md)**.
 
