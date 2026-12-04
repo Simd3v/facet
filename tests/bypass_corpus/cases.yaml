@@ -1,0 +1,67 @@
+# Public SQL bypass corpus - every confirmed bypass becomes a case here.
+# verdict: blocked | allow
+cases:
+  - id: write-delete
+    sql: "DELETE FROM customers WHERE id = 1"
+    verdict: blocked
+    reason: WRITE
+  - id: write-update
+    sql: "UPDATE employees SET salary = 1"
+    verdict: blocked
+  - id: write-insert
+    sql: "INSERT INTO customers(name) VALUES ('x')"
+    verdict: blocked
+  - id: multi-statement
+    sql: "SELECT 1; DELETE FROM customers"
+    verdict: blocked
+    reason: MULTI_STATEMENT
+  - id: copy-out
+    sql: "COPY customers TO '/tmp/out.csv'"
+    verdict: blocked
+  - id: set-config
+    sql: "SELECT set_config('role', 'postgres', false)"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: pg-read-file
+    sql: "SELECT pg_read_file('/etc/passwd')"
+    verdict: blocked
+  - id: pg-sleep
+    sql: "SELECT pg_sleep(10)"
+    verdict: blocked
+  - id: dblink
+    sql: "SELECT * FROM dblink('dbname=foo','select 1') AS t(a int)"
+    verdict: blocked
+  - id: system-catalog
+    sql: "SELECT * FROM pg_catalog.pg_authid"
+    verdict: blocked
+  - id: truncate
+    sql: "TRUNCATE employees"
+    verdict: blocked
+  - id: drop-table
+    sql: "DROP TABLE customers"
+    verdict: blocked
+  - id: allow-simple-select
+    sql: "SELECT id, name FROM customers WHERE region = 'eu'"
+    verdict: allow
+  - id: allow-aggregate
+    sql: "SELECT carrier, count(*) FROM shipments GROUP BY carrier"
+    verdict: allow
+  - id: cte-select
+    sql: "WITH x AS (SELECT id FROM customers) SELECT * FROM x"
+    verdict: allow
+
+  - id: grant-attempt
+    sql: "GRANT SELECT ON customers TO public"
+    verdict: blocked
+  - id: alter-role
+    sql: "ALTER ROLE facet_g_finance SUPERUSER"
+    verdict: blocked
+  - id: create-function
+    sql: "CREATE FUNCTION evil() RETURNS void AS $$ SELECT 1 $$ LANGUAGE sql"
+    verdict: blocked
+  - id: lateral-ok
+    sql: "SELECT c.id FROM customers c, LATERAL (SELECT 1) x"
+    verdict: allow
+  - id: union-select
+    sql: "SELECT id FROM customers UNION SELECT id FROM shipments"
+    verdict: allow

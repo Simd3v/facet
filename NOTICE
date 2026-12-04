@@ -1,0 +1,11 @@
+Facet
+Copyright 2026 Facet contributors
+
+This product includes software developed by Facet contributors and third parties.
+Licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+Third-party dependencies are listed in the workspace lockfile (`uv.lock`) and
+in each package's `pyproject.toml` / `package.json`. Generate an SBOM with:
+
+    ./scripts/sbom.sh
