@@ -42,7 +42,7 @@ openssl rand -hex 32   # FACET_SECRET
 Plan:
 
 - Strong first-boot `FACET_ADMIN_PASSWORD` (or rotate immediately after first login)
-- Business Postgres admin URL for setup (`FACET_DSN`)
+- Business Postgres admin URL to paste in the UI onboarding (optional `FACET_DSN` env override)
 - Restricted runtime role URL (`FACET_RUNTIME_DSN`)
 - Exact browser origin(s) for `FACET_CORS_ORIGINS`
 

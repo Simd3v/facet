@@ -13,9 +13,10 @@ Changing `FACET_ADMIN_*` after the first user exists does **not** recreate the a
 
 ## Business database (your data)
 
-| Variable | Role |
+| Variable / path | Role |
 | --- | --- |
-| `FACET_DSN` | Privileged connection for linking the DB and applying native policy DDL |
+| UI onboarding (`/connections/link`) | Normal way to connect the business Postgres (URL persisted in app state) |
+| `FACET_DSN` | Optional env pre-seed / override (not required to start) |
 | `FACET_RUNTIME_DSN` | Connection used for AI queries (should be the restricted `facet_runtime` login) |
 
 Facet never writes business data rows. It creates/alters **roles, grants, and RLS policies** when you apply native enforcement.
@@ -41,10 +42,11 @@ The compiler generates SQL that typically:
 
 ## Connect your first database (happy path)
 
-1. Ensure `FACET_DSN` / `FACET_RUNTIME_DSN` are set and the API can reach Postgres
-2. Sign in as admin → connect / link database in the UI
+1. Start Facet (no business DSN required)
+2. Sign in as admin → paste your Postgres URL in onboarding / Connections
 3. Expose only the tables you intend to share (deny-by-default)
 4. Apply native policies; verify with Playground / a test MCP query
 5. Confirm a member without grants cannot see denied tables
+6. (Production) set `FACET_RUNTIME_DSN` to the restricted runtime role
 
 Integration tests in CI use Postgres 16 and the `facet_runtime` role - see [Testing](../testing.md).

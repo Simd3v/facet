@@ -52,7 +52,8 @@ async def build_runtime(
             flush=True,
         )
     auth = LocalAuthProvider(store, secret=secret)
-    dsn = dsn or os.environ.get("FACET_DSN")
+    # Precedence: explicit arg → env override → DSN linked/saved from the UI.
+    dsn = dsn or os.environ.get("FACET_DSN") or store.get_business_dsn()
     if demo and not dsn:
         from facet_server.demo.bootstrap_pg import default_demo_dsn
 

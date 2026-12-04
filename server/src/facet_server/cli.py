@@ -109,14 +109,9 @@ def _run_start(args: argparse.Namespace) -> None:
 
     from facet_server.api.app import create_app
 
+    # Business Postgres is linked in the UI onboarding. FACET_DSN remains an
+    # optional pre-seed / ops override; it is not required to launch.
     dsn = args.dsn or os.environ.get("FACET_DSN")
-    if not dsn:
-        print(
-            "Set FACET_DSN to your Postgres URL, e.g.\n"
-            "  export FACET_DSN='postgresql://USER:PASSWORD@HOST:5432/YOUR_DB'",
-            file=sys.stderr,
-        )
-        raise SystemExit(2)
 
     ui_dir = _control_plane_dir(args.ui_dir)
     if not (ui_dir / "node_modules").is_dir():
@@ -124,7 +119,8 @@ def _run_start(args: argparse.Namespace) -> None:
         subprocess.run(["npm", "ci"], cwd=ui_dir, check=True)
 
     api_url = f"http://{args.host}:{args.port}"
-    os.environ.setdefault("FACET_DSN", dsn)
+    if dsn:
+        os.environ.setdefault("FACET_DSN", dsn)
     os.environ["NEXT_PUBLIC_API_URL"] = api_url
     os.environ.setdefault(
         "FACET_CORS_ORIGINS",
@@ -162,6 +158,8 @@ def _run_start(args: argparse.Namespace) -> None:
 
     print(f"API  → {api_url}", file=sys.stderr)
     print(f"UI   → http://127.0.0.1:{args.ui_port}", file=sys.stderr)
+    if not dsn:
+        print("Link your Postgres in the UI onboarding (no FACET_DSN needed).", file=sys.stderr)
     print("Stop with Ctrl+C", file=sys.stderr)
 
     try:
