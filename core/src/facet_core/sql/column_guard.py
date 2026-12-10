@@ -120,11 +120,20 @@ def _sval(field: object) -> str | None:
 
 
 def check_column_references(
-    sql: str, bundle: ConfigBundle, principal: Principal, relations: list[str]
+    sql: str,
+    bundle: ConfigBundle,
+    principal: Principal,
+    relations: list[str],
+    *,
+    masked_by_name: bool = False,
 ) -> ColumnGuardResult:
     """Fail closed when ``sql`` could expose a restricted column under another name.
 
     ``relations`` are the base tables the validator found (schema.table).
+
+    ``masked_by_name`` is for queries that run without the per-group Postgres views:
+    pseudonymized columns are then replaced in the result, by output name, so they get
+    the same rule as excluded columns (a bare reference in the outer select list only).
     """
     rules = _rules_for(bundle, principal, relations)
     if not rules:
@@ -148,6 +157,10 @@ def check_column_references(
     # Hidden columns per name a column can be qualified with. Tables without rules map
     # to an empty set, so `o.secret` on an unrestricted table stays allowed.
     alias_hidden: dict[str, set[str]] = {}
+
+    def restricted(rule: _TableRules) -> set[str]:
+        return rule.hidden | rule.masked if masked_by_name else rule.hidden
+
     for node in _walk(tree):
         if isinstance(node, RangeVar):
             schema = (node.schemaname or "public").lower()
@@ -162,7 +175,7 @@ def check_column_references(
                 continue
             for n in names:
                 row_names[n] = rule
-                alias_hidden[n] = alias_hidden.get(n, set()) | rule.hidden
+                alias_hidden[n] = alias_hidden.get(n, set()) | restricted(rule)
             alias = node.alias
             if isinstance(alias, Alias):
                 if alias.colnames:
@@ -200,7 +213,8 @@ def check_column_references(
             ):
                 stripped_by_name.add(id(target.val))
 
-    all_hidden = set().union(*(r.hidden for r in rules.values()))
+    all_hidden = set().union(*(restricted(r) for r in rules.values()))
+    all_masked = set().union(*(r.masked for r in rules.values())) if masked_by_name else set()
     for node in _walk(tree):
         if not isinstance(node, ColumnRef):
             continue
@@ -237,6 +251,16 @@ def check_column_references(
         else:
             hidden = all_hidden
         if name in hidden and id(node) not in stripped_by_name:
+            if name in all_masked and not any(name in r.hidden for r in rules.values()):
+                return ColumnGuardResult(
+                    ok=False,
+                    reason="MASKED_COLUMN",
+                    message=(
+                        f"Column `{name}` is pseudonymized for your data groups. Select it "
+                        "on its own to get tokens; it cannot be renamed or used in "
+                        "expressions, filters, joins, grouping or sorting."
+                    ),
+                )
             return ColumnGuardResult(
                 ok=False,
                 reason="EXCLUDED_COLUMN",

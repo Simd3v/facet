@@ -74,12 +74,58 @@ TWO_GROUPS = Principal(id="u2", email="t@x", groups=["team", "sales"], roles=["m
 ADMIN = Principal(id="a", email="a@x", groups=["team"], roles=["admin"])
 
 
-def test_gateway_only_refuses_masked_or_filtered_tables() -> None:
-    for kwargs in ({"masked": True}, {"row_filter": True}):
-        eng = _engine(_bundle(native=False, **kwargs))
-        assert eng._governed_without_native(MEMBER, ["public.customers"]) == "public.customers"
-        assert eng._governed_without_native(MEMBER, ["public.plain"]) is None
-        assert eng._governed_without_native(ADMIN, ["public.customers"]) is None
+def test_gateway_only_refuses_row_filtered_tables() -> None:
+    eng = _engine(_bundle(native=False, row_filter=True))
+    assert eng._governed_without_native(MEMBER, ["public.customers"]) == "public.customers"
+    assert eng._governed_without_native(MEMBER, ["public.plain"]) is None
+    assert eng._governed_without_native(ADMIN, ["public.customers"]) is None
+
+
+def test_gateway_only_serves_pseudonymized_columns_itself() -> None:
+    eng = _engine(_bundle(native=False, masked=True))
+    assert eng._governed_without_native(MEMBER, ["public.customers"]) is None
+    assert eng._governed_without_native(TWO_GROUPS, ["public.customers"]) is None
+
+
+class _RecordingPool:
+    """Stands in for the database: returns clear values and keeps the SQL it ran."""
+
+    dsn = "postgresql://unused"
+
+    def __init__(self) -> None:
+        self.sql: list[str] = []
+
+    async def fetch_read_only(self, sql: str, principal: Principal, **_: object):
+        self.sql.append(sql)
+        return [{"id": 1, "status": "gold"}, {"id": 2, "status": "silver"}], {}
+
+
+@pytest.mark.asyncio
+async def test_gateway_only_pseudonymizes_bare_columns_and_refuses_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool = _RecordingPool()
+    monkeypatch.setattr(QueryEngine, "pg", property(lambda self: pool))
+    eng = _engine(_bundle(native=False, masked=True))
+
+    out = await eng.run_query(MEMBER, "SELECT id, status FROM customers")
+    assert out["ok"], out
+    assert [r["status"][:4] for r in out["rows"]] == ["tok_", "tok_"]
+    assert "gold" not in str(out["rows"])
+    # No database function is needed: the read-only login cannot install one.
+    assert all("mask_text" not in sql for sql in pool.sql)
+
+    for sql in (
+        "SELECT status AS s FROM customers",
+        "SELECT upper(status) FROM customers",
+        "SELECT id FROM customers WHERE status = 'gold'",
+        "SELECT id FROM customers ORDER BY status",
+        "SELECT status, count(*) FROM customers GROUP BY status",
+        "SELECT c.id FROM customers c JOIN plain p ON p.id::text = c.status",
+    ):
+        refused = await eng.run_query(MEMBER, sql)
+        assert refused["ok"] is False, sql
+        assert refused["error"] == "MASKED_COLUMN", (sql, refused)
 
 
 def test_native_mode_needs_a_single_active_group() -> None:

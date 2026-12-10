@@ -238,8 +238,15 @@ class QueryEngine:
                 agg_only_tables.add(f"{schema}.{table}")
                 min_group = max(min_group, self.bundle.min_group_size_for(schema, table))
 
+        # Without Facet roles in Postgres, pseudonymized columns are replaced in the
+        # result by name, so the guard keeps them to bare select-list references.
+        gateway_masking = self.pg is not None and not self.bundle.workspace.native_roles_active()
         guard = check_column_references(
-            sql, self.bundle, principal, validation.referenced_relations
+            sql,
+            self.bundle,
+            principal,
+            validation.referenced_relations,
+            masked_by_name=gateway_masking,
         )
         if not guard.ok:
             msg = guard.message or "This query could expose a restricted column."
@@ -358,7 +365,7 @@ class QueryEngine:
                 )
                 used_masked_views = True
 
-        if not used_masked_views:
+        if not used_masked_views and not gateway_masking:
             masked_sql, did_mask = rewrite_masked_columns(exec_sql, self.bundle, principal)
             if did_mask:
                 exec_sql = masked_sql
@@ -699,11 +706,13 @@ class QueryEngine:
     def _governed_without_native(
         self, principal: Principal, relations: list[str]
     ) -> str | None:
-        """Fail closed: a table with row rules or pseudonymized columns is only served
-        through the per-group Postgres views. Without them (gateway-only mode, or no
-        single active group) the gateway would have to enforce masking by parsing SQL,
-        which it does not claim to do for members. Excluded columns are not listed here:
-        check_column_references refuses any query that names them and SELECT * is
+        """Fail closed on tables the gateway cannot serve without the per-group views.
+
+        Row filters always need the views. Pseudonymized columns need them only when
+        Facet roles are installed and the member has no single group to read through;
+        without Facet roles, check_column_references(masked_by_name=True) keeps them to
+        bare select-list references and the result is pseudonymized by name. Excluded
+        columns are never listed: the guard refuses other references and SELECT * is
         expanded without them. Aggregate-only tables are skipped: no row leaves them.
         Returns the first such table, or None.
         """
@@ -715,6 +724,7 @@ class QueryEngine:
             return None
         groups = self.bundle.effective_groups_for(principal.groups, principal.roles)
         policies = [g for g in self.bundle.workspace.matrix.groups if g.group in groups]
+        native = self.bundle.workspace.native_roles_active()
         for rel in relations:
             schema, table = rel.split(".", 1) if "." in rel else ("public", rel)
             key = f"{schema}.{table}".lower()
@@ -736,8 +746,10 @@ class QueryEngine:
                 for col in columns:
                     access = self.bundle.resolve_column_access(groups, schema, table, col)
                     # Excluded columns are enforced by check_column_references and by
-                    # the star expansion; only pseudonymized ones need the views.
-                    if access == ColumnAccess.MASKED:
+                    # the star expansion. Without Facet roles, so are pseudonymized ones
+                    # (masked_by_name). With them, a member in several groups has no
+                    # single view to read, so pseudonymized columns stay blocked.
+                    if access == ColumnAccess.MASKED and native:
                         return f"{schema}.{table}"
         return None
 
