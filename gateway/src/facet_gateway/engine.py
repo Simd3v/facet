@@ -208,10 +208,16 @@ class QueryEngine:
                 )
                 return {"ok": False, "error": "NOT_EXPOSED", "message": msg}
             if not self._may_access(principal, schema, table):
-                msg = (
-                    f"Join blocked: your groups cannot query {schema}.{table}. "
-                    "Every table in a JOIN must be shared with you under Data & Permissions."
-                )
+                if len(validation.referenced_relations) > 1:
+                    msg = (
+                        f"Join blocked: your groups cannot query {schema}.{table}. "
+                        "Every table in a JOIN must be shared with you under Data & Permissions."
+                    )
+                else:
+                    msg = (
+                        f"Your data groups cannot query {schema}.{table}. "
+                        "Ask an admin to share it under Data & Permissions."
+                    )
                 await self._emit(
                     self._audit_event(
                         principal,
