@@ -26,6 +26,7 @@ from facet_core.policy.model import ColumnAccess, ConfigBundle, TableAccessMode
 try:
     from pglast import parse_sql
     from pglast.ast import (
+        A_Const,
         A_Star,
         Alias,
         ColumnRef,
@@ -35,6 +36,7 @@ try:
         ResTarget,
         SelectStmt,
     )
+    from pglast.stream import RawStream
 
     HAS_PGLAST = True
 except ImportError:  # pragma: no cover
@@ -272,4 +274,62 @@ def check_column_references(
     return _OK
 
 
-__all__ = ["ColumnGuardResult", "check_column_references"]
+def null_bare_excluded_columns(
+    sql: str,
+    bundle: ConfigBundle,
+    principal: Principal,
+    relations: list[str],
+) -> tuple[str, list[str]]:
+    """Replace bare excluded columns of the outer select list with ``NULL AS <name>``.
+
+    The guard lets those through because result post-processing strips them by
+    name and explains why. Facet's per-group Postgres views do not contain excluded
+    columns at all, so through the views the same query would fail inside
+    Postgres. Selecting NULL under the same name keeps both paths identical.
+    Returns the SQL and the replaced column names (empty when nothing changed).
+    """
+    rules = _rules_for(bundle, principal, relations)
+    if not rules or not HAS_PGLAST:
+        return sql, []
+    try:
+        tree = parse_sql(sql.strip().rstrip(";"))
+    except Exception:  # noqa: BLE001
+        return sql, []
+    root = tree[0].stmt if len(tree) == 1 and isinstance(tree[0], RawStmt) else None
+    if not isinstance(root, SelectStmt) or root.larg is not None or root.rarg is not None:
+        return sql, []
+
+    by_name: dict[str, set[str]] = {}
+    for node in _walk(root.fromClause):
+        if isinstance(node, RangeVar):
+            schema = (node.schemaname or "public").lower()
+            rule = rules.get(f"{schema}.{(node.relname or '').lower()}")
+            names = [(node.relname or "").lower()]
+            if isinstance(node.alias, Alias) and node.alias.aliasname:
+                names.append(node.alias.aliasname.lower())
+            for n in names:
+                by_name[n] = by_name.get(n, set()) | (rule.hidden if rule else set())
+    all_hidden = set().union(*(r.hidden for r in rules.values()))
+
+    replaced: list[str] = []
+    for target in root.targetList or ():
+        if not (isinstance(target, ResTarget) and target.name is None and isinstance(target.val, ColumnRef)):
+            continue
+        fields = _fields(target.val)
+        if not fields or isinstance(fields[-1], A_Star):
+            continue
+        name = _sval(fields[-1])
+        if name is None:
+            continue
+        qualifier = _sval(fields[-2]) if len(fields) >= 2 else None
+        hidden = by_name.get(qualifier, set()) if qualifier is not None else all_hidden
+        if name in hidden:
+            target.val = A_Const(isnull=True)
+            target.name = str(getattr(fields[-1], "sval", name))
+            replaced.append(name)
+    if not replaced:
+        return sql, []
+    return RawStream()(tree[0]), replaced
+
+
+__all__ = ["ColumnGuardResult", "check_column_references", "null_bare_excluded_columns"]
