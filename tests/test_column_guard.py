@@ -132,3 +132,16 @@ def test_aggregate_only_tables_are_left_to_the_aggregate_guard() -> None:
 
 def test_tables_without_rules_are_not_parsed() -> None:
     assert _check("SELECT anything FROM orders", rels=["public.orders"]).ok
+
+
+def test_masked_columns_follow_the_excluded_rule_when_masked_by_name() -> None:
+    bundle, rels = _bundle(), ["public.customers"]
+    assert check_column_references("SELECT email FROM customers", bundle, MEMBER, rels).ok
+    assert check_column_references("SELECT c.email FROM customers c", bundle, MEMBER, rels).ok
+    for sql in ("SELECT email AS e FROM customers", "SELECT id FROM customers ORDER BY email"):
+        # With the per-group views, expressions run on tokens and stay allowed.
+        assert check_column_references(sql, bundle, MEMBER, rels).ok
+        refused = check_column_references(sql, bundle, MEMBER, rels, masked_by_name=True)
+        assert refused.reason == "MASKED_COLUMN"
+    bare = check_column_references("SELECT email FROM customers", bundle, MEMBER, rels, masked_by_name=True)
+    assert bare.ok
