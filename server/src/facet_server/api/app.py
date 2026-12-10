@@ -3068,6 +3068,44 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown connection")
         return {"ok": True, "revoked": connection_id}
 
+    @app.get("/me/connections")
+    async def my_connections(authorization: str | None = Header(default=None)) -> dict:
+        """The caller's own AI tokens (hashed ids, never the token itself)."""
+        principal = await _req_principal(app, authorization)
+        list_conn = getattr(app.state.store, "list_connections", None)
+        tokens = list(list_conn()) if callable(list_conn) else []
+        mine = [
+            {
+                "id": t.get("id"),
+                "client": t.get("client") or "Unlabeled token",
+                "created_at": t.get("created_at"),
+            }
+            for t in tokens
+            if str(t.get("user_id")) == str(principal.id)
+        ]
+        mine.sort(key=lambda t: t.get("created_at") or 0, reverse=True)
+        return {"connections": mine}
+
+    @app.delete("/me/connections/{connection_id}")
+    async def revoke_my_connection(
+        connection_id: str, authorization: str | None = Header(default=None)
+    ) -> dict:
+        """Revoke one of the caller's own AI tokens, for example after a laptop is lost."""
+        principal = await _req_principal(app, authorization)
+        store = app.state.store
+        list_conn = getattr(store, "list_connections", None)
+        revoke = getattr(store, "revoke_connection", None)
+        if not callable(list_conn) or not callable(revoke):
+            raise HTTPException(status_code=501, detail="Connection revoke not supported by store")
+        owned = any(
+            t.get("id") == connection_id and str(t.get("user_id")) == str(principal.id)
+            for t in list_conn()
+        )
+        # Someone else's token answers like an unknown one.
+        if not owned or not revoke(connection_id):
+            raise HTTPException(status_code=404, detail="Unknown connection")
+        return {"ok": True, "revoked": connection_id}
+
     @app.get("/activity")
     async def activity(authorization: str | None = Header(default=None)) -> dict:
         principal = await _req_principal(app, authorization)

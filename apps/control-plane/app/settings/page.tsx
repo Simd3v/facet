@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, PageHeader, Slot } from "@facet/ui";
+import { MyAiConnections } from "../../components/MyAiConnections";
 import { Shell } from "../../components/Shell";
 import { api } from "../../lib/api";
 import { isAdmin } from "../../lib/roles";
@@ -226,6 +227,8 @@ export default function SettingsPage() {
           </>
         ) : null}
       </div>
+
+      <MyAiConnections refreshKey={result ? 1 : 0} />
 
       <Slot name="settings.sections" />
       <div className="panel stack">
