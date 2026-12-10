@@ -41,7 +41,7 @@ See [Roles](../roles.md). Invites have **no SMTP** in OSS: a temporary password 
 
 When you apply native policy, Facet generates SQL that typically:
 
-- Creates login role `facet_runtime` (default generated password is `facet_runtime_dev` - **rotate before production**)
+- Creates role `facet_runtime` without sign-in. It can sign in only with the password set in `FACET_RUNTIME_DSN`; the demo database uses `facet_runtime_dev`
 - Creates `NOLOGIN` group roles and `facet_admin` (`BYPASSRLS` for workspace admins on the data plane)
 - Enables and forces RLS on exposed tables; revokes public access; grants least-privilege `SELECT`
 

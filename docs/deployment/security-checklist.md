@@ -12,7 +12,7 @@ Before exposing a Facet instance beyond your laptop:
 ## Postgres
 
 - [ ] `FACET_RUNTIME_DSN` uses a least-privilege role (not the table owner)
-- [ ] Runtime role password is **not** left as `facet_runtime_dev`
+- [ ] If you use a dedicated runtime login, `FACET_RUNTIME_DSN` gives `facet_runtime` a strong password (without it the role cannot sign in)
 - [ ] Business Postgres ports are not published to the internet
 - [ ] Generated native SQL reviewed before apply
 

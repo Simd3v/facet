@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 
 import asyncpg
@@ -100,6 +101,7 @@ async def apply_native_policies(dsn: str, bundle: ConfigBundle) -> dict:
     conn = await asyncpg.connect(dsn)
     try:
         await conn.execute(sql)
+        await enable_runtime_login(conn)
         bundle.workspace.enforcement_mode = "native"
         bundle.workspace.last_native_sync_at = time.time()
         counts = policy_counts(bundle)
@@ -113,6 +115,45 @@ async def apply_native_policies(dsn: str, bundle: ConfigBundle) -> dict:
         }
     finally:
         await conn.close()
+
+
+def _runtime_login_password(role: str = "facet_runtime") -> str | None:
+    """The password FACET_RUNTIME_DSN gives the runtime role, if it names that role."""
+    from urllib.parse import unquote, urlsplit
+
+    raw = os.environ.get("FACET_RUNTIME_DSN", "").strip()
+    if not raw:
+        return None
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return None
+    if unquote(parts.username or "") != role or not parts.password:
+        return None
+    return unquote(parts.password)
+
+
+async def enable_runtime_login(
+    conn: asyncpg.Connection, password: str | None = None, role: str = "facet_runtime"
+) -> bool:
+    """Let the runtime role sign in with the install's own password, never a default.
+
+    Without FACET_RUNTIME_DSN the role stays NOLOGIN and queries use the linked login.
+    The password goes through ``format(%L)`` and is not part of the reviewable SQL.
+    """
+    password = password or _runtime_login_password(role)
+    if not password:
+        return False
+    statement = await conn.fetchval(
+        "SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', $1::text, $2::text)", role, password
+    )
+    try:
+        await conn.execute(statement)
+    except asyncpg.InsufficientPrivilegeError:
+        # Another login created the role: it keeps the password that login gave it.
+        logger.warning("Could not set the %s password: this login does not administer the role", role)
+        return False
+    return True
 
 
 def enable_gateway_only(bundle: ConfigBundle) -> dict:
