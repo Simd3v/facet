@@ -19,7 +19,7 @@ from facet_core.policy.model import (
     TableAccessMode,
 )
 from facet_core.sql.aggregate_guard import check_aggregate_only_sql, inject_min_group_size
-from facet_core.sql.column_guard import check_column_references
+from facet_core.sql.column_guard import check_column_references, null_bare_excluded_columns
 from facet_core.sql.mask_rewrite import rewrite_masked_columns
 from facet_core.sql.rewriter import apply_row_filters, mask_value
 from facet_core.sql.star_expand import expand_select_star
@@ -333,6 +333,13 @@ class QueryEngine:
 
         used_masked_views = False
         if self.bundle.workspace.native_roles_active():
+            # The views have no excluded columns. Keep the name so post-processing
+            # strips it and says why, as it does without Facet roles.
+            exec_sql, nulled = null_bare_excluded_columns(
+                exec_sql, self.bundle, principal, validation.referenced_relations
+            )
+            if nulled:
+                rewrite.sql = exec_sql
             viewed_sql, did_view, view_err = rewrite_to_masked_views(
                 exec_sql, self.bundle, principal
             )

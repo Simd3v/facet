@@ -16,7 +16,7 @@ from facet_core.policy.model import (
     TableExposure,
     WorkspaceConfig,
 )
-from facet_core.sql.column_guard import check_column_references
+from facet_core.sql.column_guard import check_column_references, null_bare_excluded_columns
 from facet_ext.interfaces import Principal
 
 MEMBER = Principal(id="u1", email="m@x", groups=["team"], roles=["member"])
@@ -145,3 +145,25 @@ def test_masked_columns_follow_the_excluded_rule_when_masked_by_name() -> None:
         assert refused.reason == "MASKED_COLUMN"
     bare = check_column_references("SELECT email FROM customers", bundle, MEMBER, rels, masked_by_name=True)
     assert bare.ok
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected", "nulled"),
+    [
+        ("SELECT id, secret FROM customers", "SELECT id, NULL AS secret FROM customers", ["secret"]),
+        ("SELECT c.secret, c.id FROM customers c", "SELECT NULL AS secret, c.id FROM customers AS c", ["secret"]),
+        # Masked columns are read through the views as tokens: left alone.
+        ("SELECT id, email FROM customers", "SELECT id, email FROM customers", []),
+        # Another table's column of the same name is not touched.
+        (
+            "SELECT o.secret FROM orders o JOIN customers c ON c.id = o.id",
+            "SELECT o.secret FROM orders o JOIN customers c ON c.id = o.id",
+            [],
+        ),
+    ],
+)
+def test_bare_excluded_columns_become_null_under_their_name(sql, expected, nulled) -> None:
+    rels = ["public.customers", "public.orders"]
+    out, replaced = null_bare_excluded_columns(sql, _bundle(), MEMBER, rels)
+    assert out == expected
+    assert replaced == nulled
