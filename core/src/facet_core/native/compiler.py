@@ -76,6 +76,9 @@ def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runti
         or {"public"}
     )
     group_roles = ", ".join(_role_name(g) for g in sorted(groups))
+    # Roles Facet creates. Every other role is left as it was before Facet.
+    facet_roles = [runtime_role, "facet_admin", *(_role_name(g).strip('"') for g in sorted(groups))]
+    not_facet = "current_user NOT IN (" + ", ".join(_sql_str(r) for r in facet_roles) + ")"
     lines.append("")
     for schema in schemas:
         lines.append(f"GRANT USAGE ON SCHEMA {_qi(schema)} TO {group_roles};")
@@ -101,22 +104,23 @@ def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runti
 
         fq = f"{_qi(exp.schema_name)}.{_qi(exp.table)}"
         lines.append(f"-- Table {exp.schema_name}.{exp.table}")
+        # RLS only narrows Facet's own roles. The table owner keeps bypassing it
+        # (no FORCE), and every other role passes through, so the customer's
+        # applications read and write exactly as before. NO FORCE also repairs
+        # tables forced by earlier versions.
         lines.append(f"ALTER TABLE {fq} ENABLE ROW LEVEL SECURITY;")
-        lines.append(f"ALTER TABLE {fq} FORCE ROW LEVEL SECURITY;")
+        lines.append(f"ALTER TABLE {fq} NO FORCE ROW LEVEL SECURITY;")
         lines.append(f"REVOKE ALL ON {fq} FROM PUBLIC;")
         lines.append(f"REVOKE ALL ON {fq} FROM {_qi(runtime_role)};")
         for group in sorted(groups):
             lines.append(f"REVOKE ALL ON {fq} FROM {_role_name(group)};")
-        # Masked views run as the apply login (view owner). FORCE RLS would
-        # hide every base row from that owner without an explicit policy.
         owner_pol = f"facet_owner_{_safe(exp.schema_name)}_{_safe(exp.table)}"
         lines.append(f"DROP POLICY IF EXISTS {_qi(owner_pol)} ON {fq};")
+        others_pol = f"facet_others_{_safe(exp.schema_name)}_{_safe(exp.table)}"
+        lines.append(f"DROP POLICY IF EXISTS {_qi(others_pol)} ON {fq};")
         lines.append(
-            "DO $$ BEGIN "
-            f"EXECUTE format('CREATE POLICY %I ON {fq} FOR SELECT TO %I USING (true)', "
-            f"{_sql_str(owner_pol)}, current_user); "
-            "EXCEPTION WHEN insufficient_privilege THEN NULL; "
-            "END $$;"
+            f"CREATE POLICY {_qi(others_pol)} ON {fq} FOR ALL TO PUBLIC "
+            f"USING ({not_facet}) WITH CHECK ({not_facet});"
         )
 
         from facet_core.catalog.service import column_sensitivity
