@@ -26,8 +26,13 @@ def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runti
         "-- Facet native enforcement objects (review before apply)",
         "-- Facet never writes your business data; it only creates roles, views, grants, and RLS.",
         "",
-        f"DO $$ BEGIN CREATE ROLE {_qi(runtime_role)} LOGIN PASSWORD 'facet_runtime_dev'; "
+        # The runtime role cannot sign in unless the install gives it a password
+        # of its own (FACET_RUNTIME_DSN). Earlier versions created it with a fixed
+        # password; clear that.
+        f"DO $$ BEGIN CREATE ROLE {_qi(runtime_role)} NOLOGIN; "
         "EXCEPTION WHEN duplicate_object THEN NULL; END $$;",
+        f"DO $$ BEGIN ALTER ROLE {_qi(runtime_role)} NOLOGIN PASSWORD NULL; "
+        "EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;",
         # F5: BYPASSRLS needs superuser. CREATEROLE-only logins skip quietly.
         "DO $$ BEGIN "
         'CREATE ROLE "facet_admin" NOLOGIN BYPASSRLS; '

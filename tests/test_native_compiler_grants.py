@@ -68,3 +68,25 @@ def test_compiler_emits_masked_views_and_no_runtime_admin_set() -> None:
     )
     # Runtime must not receive SET on facet_admin.
     assert "GRANT %I TO %I WITH SET TRUE, INHERIT FALSE', 'facet_admin', 'facet_runtime'" not in sql
+
+
+def test_runtime_role_cannot_sign_in_with_a_known_password() -> None:
+    from facet_core.native.compiler import compile_native_sql
+    from facet_server.demo.data import demo_bundle
+
+    sql = compile_native_sql(demo_bundle())
+    assert "facet_runtime_dev" not in sql
+    assert 'CREATE ROLE "facet_runtime" NOLOGIN' in sql
+    # Installs from earlier versions lose the fixed password.
+    assert 'ALTER ROLE "facet_runtime" NOLOGIN PASSWORD NULL' in sql
+
+
+def test_runtime_password_comes_only_from_the_runtime_dsn(monkeypatch) -> None:
+    from facet_server.native_apply import _runtime_login_password
+
+    monkeypatch.delenv("FACET_RUNTIME_DSN", raising=False)
+    assert _runtime_login_password() is None
+    monkeypatch.setenv("FACET_RUNTIME_DSN", "postgresql://facet_runtime:s3cr%40t@db:5432/app")
+    assert _runtime_login_password() == "s3cr@t"
+    monkeypatch.setenv("FACET_RUNTIME_DSN", "postgresql://someone_else:pw@db:5432/app")
+    assert _runtime_login_password() is None

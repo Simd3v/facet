@@ -54,7 +54,7 @@ Before exposing a Facet instance:
 1. Set a strong `FACET_SECRET` (never ship the default)
 2. Set strong `FACET_ADMIN_PASSWORD` on first boot, then rotate
 3. Set `FACET_CORS_ORIGINS` to your control-plane origin(s) - do not use `*` in production
-4. Point `FACET_DSN` / `FACET_RUNTIME_DSN` at least-privilege Postgres roles (rotate the generated `facet_runtime_dev` password)
+4. Point `FACET_DSN` / `FACET_RUNTIME_DSN` at least-privilege Postgres roles (`facet_runtime` cannot sign in until `FACET_RUNTIME_DSN` gives it a password of your own)
 5. Keep the control plane and gateway off the public internet unless TLS and access controls are in place
 6. Prefer a reverse-proxy rate limiter in front of Facet; in-process login limiting (`FACET_LOGIN_*`) is a backstop only
 
