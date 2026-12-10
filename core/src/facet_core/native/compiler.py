@@ -58,6 +58,18 @@ def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runti
 
     lines.append("CREATE SCHEMA IF NOT EXISTS facet_secure;")
     lines.append("REVOKE ALL ON SCHEMA facet_secure FROM PUBLIC;")
+    # How each table was before Facet first changed it, so removing Facet can put
+    # it back. Written once per table; later applies leave the first row alone.
+    lines.append(
+        "CREATE TABLE IF NOT EXISTS facet_secure.install_state ("
+        "schema_name text NOT NULL, table_name text NOT NULL, "
+        "had_rls boolean NOT NULL, had_force_rls boolean NOT NULL, "
+        "public_privileges text[] NOT NULL, "
+        "known boolean NOT NULL, "
+        "recorded_at timestamptz NOT NULL DEFAULT now(), "
+        "PRIMARY KEY (schema_name, table_name));"
+    )
+    lines.append("REVOKE ALL ON TABLE facet_secure.install_state FROM PUBLIC;")
     lines.append("GRANT USAGE ON SCHEMA facet_secure TO " + _qi(runtime_role) + ";")
     lines.append(
         "GRANT EXECUTE ON FUNCTION facet_secure.mask_text(text) TO " + _qi(runtime_role) + ";"
@@ -108,6 +120,7 @@ def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runti
         # (no FORCE), and every other role passes through, so the customer's
         # applications read and write exactly as before. NO FORCE also repairs
         # tables forced by earlier versions.
+        lines.append(_record_install_state(exp.schema_name, exp.table))
         lines.append(f"ALTER TABLE {fq} ENABLE ROW LEVEL SECURITY;")
         lines.append(f"ALTER TABLE {fq} NO FORCE ROW LEVEL SECURITY;")
         lines.append(f"REVOKE ALL ON {fq} FROM PUBLIC;")
@@ -206,6 +219,27 @@ def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runti
         lines.append("")
 
     return "\n".join(lines) + "\n"
+
+
+def _record_install_state(schema: str, table: str) -> str:
+    """Remember RLS flags and PUBLIC privileges of a table before Facet changes them.
+
+    ``known`` is false when Facet policies are already there: an earlier version
+    changed the table without recording it, so its original state is lost.
+    """
+    s, t = _sql_str(schema), _sql_str(table)
+    return (
+        "INSERT INTO facet_secure.install_state "
+        "(schema_name, table_name, had_rls, had_force_rls, public_privileges, known) "
+        f"SELECT {s}, {t}, c.relrowsecurity, c.relforcerowsecurity, "
+        "COALESCE((SELECT array_agg(a.privilege_type ORDER BY a.privilege_type) "
+        "FROM aclexplode(c.relacl) a WHERE a.grantee = 0), '{}'::text[]), "
+        "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policies p "
+        f"WHERE p.schemaname = {s} AND p.tablename = {t} AND p.policyname LIKE 'facet\\_%') "
+        "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        f"WHERE n.nspname = {s} AND c.relname = {t} "
+        "ON CONFLICT (schema_name, table_name) DO NOTHING;"
+    )
 
 
 def _render_row_predicate(pred: str) -> str:

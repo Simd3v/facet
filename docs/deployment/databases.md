@@ -31,7 +31,11 @@ The compiler generates SQL that typically:
 2. Creates `NOLOGIN` group roles `facet_g_<group>` and grants them to `facet_runtime` with `SET TRUE, INHERIT FALSE`
 3. Creates `facet_admin` (`BYPASSRLS`) for apply/reveal only. It is **not** granted to `facet_runtime`
 4. For each exposed table and group: a `security_barrier` view under `facet_secure` that projects `mask_text` for MASKED columns, grants `SELECT` on that view only, and revokes base-table access from group roles
-5. Enables and forces RLS on base tables as defence in depth
+5. Enables RLS on base tables as defence in depth, without forcing it: the table owner and every role Facet did not create read and write as before
+6. Revokes `PUBLIC` access to exposed tables, so Facet's roles cannot read them through `PUBLIC`
+7. Records, the first time it changes a table, how that table was (RLS flags and `PUBLIC` privileges) in `facet_secure.install_state`
+
+**Removing Facet.** Disconnect in **Connection** offers to remove Facet from the database too. That drops Facet's policies, the `facet_secure` schema and Facet's roles, and gives each table back the RLS flags and `PUBLIC` privileges recorded before Facet changed it. Business data is not touched. Roles that another database on the same server still uses are kept and listed. Tables changed by a Facet version from before that record are listed too: check their access by hand.
 
 **Production checklist for Postgres:**
 
