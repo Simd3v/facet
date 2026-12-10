@@ -147,7 +147,12 @@ async def enable_runtime_login(
     statement = await conn.fetchval(
         "SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', $1::text, $2::text)", role, password
     )
-    await conn.execute(statement)
+    try:
+        await conn.execute(statement)
+    except asyncpg.InsufficientPrivilegeError:
+        # Another login created the role: it keeps the password that login gave it.
+        logger.warning("Could not set the %s password: this login does not administer the role", role)
+        return False
     return True
 
 
