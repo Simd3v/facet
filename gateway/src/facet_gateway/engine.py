@@ -19,6 +19,7 @@ from facet_core.policy.model import (
     TableAccessMode,
 )
 from facet_core.sql.aggregate_guard import check_aggregate_only_sql, inject_min_group_size
+from facet_core.sql.column_guard import check_column_references
 from facet_core.sql.mask_rewrite import rewrite_masked_columns
 from facet_core.sql.rewriter import apply_row_filters, mask_value
 from facet_core.sql.star_expand import expand_select_star
@@ -207,10 +208,16 @@ class QueryEngine:
                 )
                 return {"ok": False, "error": "NOT_EXPOSED", "message": msg}
             if not self._may_access(principal, schema, table):
-                msg = (
-                    f"Join blocked: your groups cannot query {schema}.{table}. "
-                    "Every table in a JOIN must be shared with you under Data & Permissions."
-                )
+                if len(validation.referenced_relations) > 1:
+                    msg = (
+                        f"Join blocked: your groups cannot query {schema}.{table}. "
+                        "Every table in a JOIN must be shared with you under Data & Permissions."
+                    )
+                else:
+                    msg = (
+                        f"Your data groups cannot query {schema}.{table}. "
+                        "Ask an admin to share it under Data & Permissions."
+                    )
                 await self._emit(
                     self._audit_event(
                         principal,
@@ -230,6 +237,26 @@ class QueryEngine:
             if mode == TableAccessMode.AGGREGATE_ONLY:
                 agg_only_tables.add(f"{schema}.{table}")
                 min_group = max(min_group, self.bundle.min_group_size_for(schema, table))
+
+        guard = check_column_references(
+            sql, self.bundle, principal, validation.referenced_relations
+        )
+        if not guard.ok:
+            msg = guard.message or "This query could expose a restricted column."
+            await self._emit(
+                self._audit_event(
+                    principal,
+                    sql,
+                    sql,
+                    "blocked",
+                    msg,
+                    intent,
+                    0,
+                    tables=tables,
+                    error=guard.reason or "COLUMN_GUARD",
+                )
+            )
+            return {"ok": False, "error": guard.reason or "COLUMN_GUARD", "message": msg}
 
         governed = self._governed_without_native(principal, validation.referenced_relations)
         if governed:
@@ -672,10 +699,13 @@ class QueryEngine:
     def _governed_without_native(
         self, principal: Principal, relations: list[str]
     ) -> str | None:
-        """Fail closed: a table with column or row rules is only served through the
-        per-group Postgres views. Without them (gateway-only mode, or no single active
-        group) the gateway would have to enforce masking by parsing SQL, which it does not
-        claim to do. Returns the first such table, or None.
+        """Fail closed: a table with row rules or pseudonymized columns is only served
+        through the per-group Postgres views. Without them (gateway-only mode, or no
+        single active group) the gateway would have to enforce masking by parsing SQL,
+        which it does not claim to do for members. Excluded columns are not listed here:
+        check_column_references refuses any query that names them and SELECT * is
+        expanded without them. Aggregate-only tables are skipped: no row leaves them.
+        Returns the first such table, or None.
         """
         if self.pg is None or "admin" in (principal.roles or []):
             return None
@@ -690,6 +720,9 @@ class QueryEngine:
             key = f"{schema}.{table}".lower()
             if any(k.lower() == key for p in policies for k in p.row_filters):
                 return f"{schema}.{table}"
+            # Column rules do not apply to aggregate-only tables: only aggregates leave them.
+            if self.bundle.table_access_mode(groups, schema, table) == TableAccessMode.AGGREGATE_ONLY:
+                continue
             for exp in self.bundle.workspace.exposures:
                 if exp.schema_name.lower() != schema.lower() or exp.table.lower() != table.lower():
                     continue
@@ -702,7 +735,9 @@ class QueryEngine:
                 }
                 for col in columns:
                     access = self.bundle.resolve_column_access(groups, schema, table, col)
-                    if access != ColumnAccess.VISIBLE:
+                    # Excluded columns are enforced by check_column_references and by
+                    # the star expansion; only pseudonymized ones need the views.
+                    if access == ColumnAccess.MASKED:
                         return f"{schema}.{table}"
         return None
 

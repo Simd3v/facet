@@ -2067,9 +2067,10 @@ def create_app(
                 if e.get("client") and str(e.get("client")) not in {"None", ""}
             }
         )
+        # Events record tables as written in the SQL; list each one once, schema first.
         tables = sorted(
             {
-                t
+                str(t) if "." in str(t) else f"public.{t}"
                 for e in enriched
                 for t in (e.get("tables") or [])
                 if t
@@ -2095,10 +2096,14 @@ def create_app(
             rows = [r for r in rows if str(r.get("client") or "") == client]
         if table:
             needle = table.lower()
+            bare = needle.split(".", 1)[1] if needle.startswith("public.") else needle
             rows = [
                 r
                 for r in rows
-                if any(needle in str(t).lower() for t in (r.get("tables") or []))
+                if any(
+                    needle in str(t).lower() or str(t).lower() == bare
+                    for t in (r.get("tables") or [])
+                )
             ]
         if group:
             rows = [r for r in rows if group in (r.get("groups") or [])]

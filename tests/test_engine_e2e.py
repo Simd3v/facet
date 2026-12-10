@@ -107,3 +107,29 @@ async def test_certified_tool_badge() -> None:
     out = await mcp.call_tool("certified_late_by_carrier", {"region": "eu"})
     assert out.get("certified") is True
     assert out.get("certified_by") == "admin"
+
+
+@pytest.mark.asyncio
+async def test_excluded_column_cannot_leave_under_an_alias(store: MemoryStore) -> None:
+    from facet_core.policy.model import ColumnAccess, GroupPolicy
+
+    engine = QueryEngine(store.bundle, audit=store, demo_db=DEMO_ROWS)
+    store.bundle.workspace.matrix.groups.append(
+        GroupPolicy(
+            group="analysts",
+            tables={"public.customers": True},
+            columns={"public.customers.name": ColumnAccess.HIDDEN},
+        )
+    )
+    principal = store.principal_from_user("admin")
+    assert principal
+    principal.roles = ["member"]
+    principal.groups = ["analysts"]
+    for sql in (
+        "SELECT name AS n FROM customers",
+        "SELECT upper(name) FROM customers",
+        "SELECT c::text FROM customers c",
+        "SELECT id FROM customers WHERE name = 'x'",
+    ):
+        result = await engine.run_query(principal, sql)
+        assert not result["ok"], sql

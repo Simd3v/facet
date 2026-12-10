@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, PageHeader } from "@facet/ui";
 import { Shell } from "../../components/Shell";
 import { api } from "../../lib/api";
-import { isAdmin } from "../../lib/roles";
+import { isAdmin, isEditor } from "../../lib/roles";
 
 type ColumnPolicyEffect = {
   column: string;
@@ -55,10 +55,25 @@ const DRAFT_KEY = "facet_playground_draft";
 const HISTORY_KEY = "facet_playground_history";
 const HISTORY_MAX = 30;
 
-function loadDraft(): PlaygroundDraft {
+// Drafts and history are kept per signed-in user: on a shared browser the next
+// person must not see the previous one's SQL.
+function scopedKey(base: string, userId: string): string {
+  return `${base}:${userId}`;
+}
+
+function dropUnscopedKeys() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+    localStorage.removeItem(HISTORY_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function loadDraft(key: string): PlaygroundDraft {
   if (typeof window === "undefined") return { intent: "", sql: "", asGroup: "" };
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return { intent: "", sql: "", asGroup: "" };
     const parsed = JSON.parse(raw) as PlaygroundDraft;
     return {
@@ -71,10 +86,10 @@ function loadDraft(): PlaygroundDraft {
   }
 }
 
-function loadHistory(): PlaygroundRun[] {
+function loadHistory(key: string): PlaygroundRun[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(HISTORY_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PlaygroundRun[];
     return Array.isArray(parsed) ? parsed.slice(0, HISTORY_MAX) : [];
@@ -176,33 +191,49 @@ export default function PlaygroundPage() {
   const [hydrated, setHydrated] = useState(false);
   const [sqlOpen, setSqlOpen] = useState(true);
   const [viewerIsAdmin, setViewerIsAdmin] = useState(false);
+  // Only admins and editors may run as a data group; the API refuses everyone else.
+  const [canImpersonate, setCanImpersonate] = useState(false);
+  const [userId, setUserId] = useState<string>("");
 
   useEffect(() => {
-    const draft = loadDraft();
-    setIntent(draft.intent);
-    setSql(draft.sql);
-    setAsGroup(draft.asGroup);
-    setHistory(loadHistory());
-    setHydrated(true);
-    api<{ groups: SubjectGroup[] }>("/access/subjects")
-      .then((res) => setGroups(res.groups || []))
-      .catch(() => setGroups([]));
-    api<{ principal?: { roles?: string[] } }>("/me")
-      .then((r) => setViewerIsAdmin(isAdmin(r.principal?.roles)))
-      .catch(() => setViewerIsAdmin(false));
+    dropUnscopedKeys();
+    api<{ principal?: { id?: string; roles?: string[] } }>("/me")
+      .then((r) => {
+        const roles = r.principal?.roles;
+        const id = r.principal?.id || "anonymous";
+        const editor = isEditor(roles);
+        setViewerIsAdmin(isAdmin(roles));
+        setCanImpersonate(editor);
+        setUserId(id);
+        const draft = loadDraft(scopedKey(DRAFT_KEY, id));
+        setIntent(draft.intent);
+        setSql(draft.sql);
+        setAsGroup(editor ? draft.asGroup : "");
+        setHistory(loadHistory(scopedKey(HISTORY_KEY, id)));
+        setHydrated(true);
+        if (editor) {
+          api<{ groups: SubjectGroup[] }>("/access/subjects")
+            .then((res) => setGroups(res.groups || []))
+            .catch(() => setGroups([]));
+        }
+      })
+      .catch(() => {
+        setViewerIsAdmin(false);
+        setCanImpersonate(false);
+      });
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !userId) return;
     try {
       localStorage.setItem(
-        DRAFT_KEY,
+        scopedKey(DRAFT_KEY, userId),
         JSON.stringify({ intent, sql, asGroup } satisfies PlaygroundDraft),
       );
     } catch {
       /* ignore quota */
     }
-  }, [intent, sql, asGroup, hydrated]);
+  }, [intent, sql, asGroup, hydrated, userId]);
 
   async function run() {
     setLoading(true);
@@ -232,7 +263,7 @@ export default function PlaygroundPage() {
         try {
           // Persist SQL metadata only. Result rows stay in memory for this session.
           localStorage.setItem(
-            HISTORY_KEY,
+            scopedKey(HISTORY_KEY, userId),
             JSON.stringify(
               next.map((run) => ({
                 id: run.id,
@@ -282,7 +313,7 @@ export default function PlaygroundPage() {
   function clearHistory() {
     setHistory([]);
     try {
-      localStorage.removeItem(HISTORY_KEY);
+      if (userId) localStorage.removeItem(scopedKey(HISTORY_KEY, userId));
     } catch {
       /* ignore */
     }
@@ -311,6 +342,7 @@ export default function PlaygroundPage() {
         subtitle="Run SQL through Facet as yourself or as a data group - same pipeline as an AI client."
       />
       <div className="panel stack">
+        {canImpersonate ? (
         <div className="pg-run-as">
           <span className="pg-run-as-label" id="pg-run-as-label">
             Run as
@@ -330,7 +362,7 @@ export default function PlaygroundPage() {
               Myself
               <span className="pg-run-as-hint">Your session</span>
             </button>
-            {groups.map((g) => (
+            {(canImpersonate ? groups : []).map((g) => (
               <button
                 key={g.id}
                 type="button"
@@ -345,6 +377,7 @@ export default function PlaygroundPage() {
             ))}
           </div>
         </div>
+        ) : null}
         {asGroup ? (
           <p className="muted" style={{ margin: 0 }}>
             Impersonating <span className="mono">{asGroup}</span>. Results match what a member of
@@ -358,7 +391,7 @@ export default function PlaygroundPage() {
               : "."}
           </p>
         )}
-        {groups.length === 0 ? (
+        {canImpersonate && groups.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>
             No data groups yet. Create one under People & Access to test group permissions here.
           </p>

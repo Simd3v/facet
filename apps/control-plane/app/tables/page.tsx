@@ -518,23 +518,18 @@ function TablesPageInner() {
             )}
             : {members.map((m) => m.label).join(", ")}
           </p>
-        ) : (
+        ) : viewerIsAdmin ? (
           <p className="perm-subject-members muted">
             {isAdminView ? (
               "No workspace admins found."
-            ) : viewerIsAdmin ? (
+            ) : (
               <>
                 No people in <span className="mono">{subject}</span> yet. Invite them under People
                 & Access.
               </>
-            ) : (
-              <>
-                No people in <span className="mono">{subject}</span> yet. An admin can invite them
-                under People & Access.
-              </>
             )}
           </p>
-        )}
+        ) : null /* members do not see who else is in a group */}
       </div>
 
       {!loaded ? (
