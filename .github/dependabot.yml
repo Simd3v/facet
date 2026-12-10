@@ -1,0 +1,21 @@
+version: 2
+# Paused after OSS launch to keep the PR list clean.
+# Re-enable by raising open-pull-requests-limit when ready to batch bumps.
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "npm"
+    directory: "/apps/control-plane"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0

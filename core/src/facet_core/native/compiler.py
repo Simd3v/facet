@@ -1,0 +1,273 @@
+# Copyright 2026 Facet contributors
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from facet_core.native.views import masked_view_name, quote_view_ident
+from facet_core.policy.model import (
+    ColumnAccess,
+    ConfigBundle,
+    Sensitivity,
+    TableAccessMode,
+    coerce_table_access_mode,
+)
+
+
+def compile_native_sql(bundle: ConfigBundle, *, runtime_role: str = "facet_runtime") -> str:
+    """Generate reviewable SQL that creates roles, masked views, grants, RLS.
+
+    Invariant: no role the AI runtime can become has clear SELECT on MASKED
+    columns. Group roles read `facet_secure.m_<group>__<schema>__<table>` views
+    that project `mask_text` for MASKED columns. The runtime login never gets
+    SET on `facet_admin` (BYPASSRLS).
+    """
+    ws = bundle.workspace
+    lines: list[str] = [
+        "-- Facet native enforcement objects (review before apply)",
+        "-- Facet never writes your business data; it only creates roles, views, grants, and RLS.",
+        "",
+        f"DO $$ BEGIN CREATE ROLE {_qi(runtime_role)} LOGIN PASSWORD 'facet_runtime_dev'; "
+        "EXCEPTION WHEN duplicate_object THEN NULL; END $$;",
+        # F5: BYPASSRLS needs superuser. CREATEROLE-only logins skip quietly.
+        "DO $$ BEGIN "
+        'CREATE ROLE "facet_admin" NOLOGIN BYPASSRLS; '
+        "EXCEPTION WHEN duplicate_object THEN NULL; "
+        "WHEN insufficient_privilege THEN NULL; "
+        "END $$;",
+        "",
+    ]
+
+    groups = {g.group for g in ws.matrix.groups} or {"everyone"}
+    for group in sorted(groups):
+        role = _role_name(group)
+        lines.append(
+            f"DO $$ BEGIN CREATE ROLE {role} NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;"
+        )
+        # F1 (PG16+): CREATEROLE creators get ADMIN but not SET unless granted explicitly.
+        lines.append(_grant_set_role(role, runtime_role))
+        lines.append(_grant_set_role(role, current_user=True))
+    # facet_admin is for the apply login / UI reveal only. Never grant SET to the AI runtime.
+    lines.append(_grant_set_role("facet_admin", current_user=True, ignore_missing=True))
+    lines.append(
+        "DO $$ BEGIN "
+        f"EXECUTE format('REVOKE %I FROM %I', 'facet_admin', {_sql_str(runtime_role)}); "
+        "EXCEPTION WHEN undefined_object THEN NULL; "
+        "WHEN insufficient_privilege THEN NULL; "
+        "END $$;"
+    )
+
+    lines.append("CREATE SCHEMA IF NOT EXISTS facet_secure;")
+    lines.append("REVOKE ALL ON SCHEMA facet_secure FROM PUBLIC;")
+    lines.append("GRANT USAGE ON SCHEMA facet_secure TO " + _qi(runtime_role) + ";")
+    lines.append(
+        "GRANT EXECUTE ON FUNCTION facet_secure.mask_text(text) TO " + _qi(runtime_role) + ";"
+    )
+    for group in sorted(groups):
+        role = _role_name(group)
+        lines.append(f"GRANT USAGE ON SCHEMA facet_secure TO {role};")
+        lines.append(f"GRANT EXECUTE ON FUNCTION facet_secure.mask_text(text) TO {role};")
+    lines.append("")
+
+    schemas = sorted(
+        {
+            *(ws.data_schemas or []),
+            *(exp.schema_name for exp in ws.exposures),
+        }
+        or {"public"}
+    )
+    group_roles = ", ".join(_role_name(g) for g in sorted(groups))
+    lines.append("")
+    for schema in schemas:
+        lines.append(f"GRANT USAGE ON SCHEMA {_qi(schema)} TO {group_roles};")
+        lines.append(f"GRANT USAGE ON SCHEMA {_qi(schema)} TO {_qi(runtime_role)};")
+    lines.append("")
+
+    for exp in ws.exposures:
+        if not exp.exposed:
+            fq = f"{_qi(exp.schema_name)}.{_qi(exp.table)}"
+            lines.append(f"-- Unexposed {exp.schema_name}.{exp.table}")
+            lines.append(f"REVOKE ALL ON {fq} FROM {_qi(runtime_role)};")
+            for group in sorted(groups):
+                lines.append(f"REVOKE ALL ON {fq} FROM {_role_name(group)};")
+                view = quote_view_ident(group, exp.schema_name, exp.table)
+                lines.append(
+                    "DO $$ BEGIN "
+                    f"EXECUTE 'DROP VIEW IF EXISTS {view}'; "
+                    "EXCEPTION WHEN insufficient_privilege THEN NULL; "
+                    "END $$;"
+                )
+            lines.append("")
+            continue
+
+        fq = f"{_qi(exp.schema_name)}.{_qi(exp.table)}"
+        lines.append(f"-- Table {exp.schema_name}.{exp.table}")
+        lines.append(f"ALTER TABLE {fq} ENABLE ROW LEVEL SECURITY;")
+        lines.append(f"ALTER TABLE {fq} FORCE ROW LEVEL SECURITY;")
+        lines.append(f"REVOKE ALL ON {fq} FROM PUBLIC;")
+        lines.append(f"REVOKE ALL ON {fq} FROM {_qi(runtime_role)};")
+        for group in sorted(groups):
+            lines.append(f"REVOKE ALL ON {fq} FROM {_role_name(group)};")
+        # Masked views run as the apply login (view owner). FORCE RLS would
+        # hide every base row from that owner without an explicit policy.
+        owner_pol = f"facet_owner_{_safe(exp.schema_name)}_{_safe(exp.table)}"
+        lines.append(f"DROP POLICY IF EXISTS {_qi(owner_pol)} ON {fq};")
+        lines.append(
+            "DO $$ BEGIN "
+            f"EXECUTE format('CREATE POLICY %I ON {fq} FOR SELECT TO %I USING (true)', "
+            f"{_sql_str(owner_pol)}, current_user); "
+            "EXCEPTION WHEN insufficient_privilege THEN NULL; "
+            "END $$;"
+        )
+
+        from facet_core.catalog.service import column_sensitivity
+
+        for g in ws.matrix.groups:
+            key = f"{exp.schema_name}.{exp.table}"
+            mode = coerce_table_access_mode(g.tables.get(key, TableAccessMode.DENIED))
+            if mode == TableAccessMode.DENIED:
+                view = quote_view_ident(g.group, exp.schema_name, exp.table)
+                lines.append(
+                    "DO $$ BEGIN "
+                    f"EXECUTE 'DROP VIEW IF EXISTS {view}'; "
+                    "EXCEPTION WHEN insufficient_privilege THEN NULL; "
+                    "END $$;"
+                )
+                continue
+            role = _role_name(g.group)
+            projected: list[str] = []
+            for col in exp.columns:
+                access = g.columns.get(f"{key}.{col.column}", ColumnAccess.VISIBLE)
+                if (
+                    column_sensitivity(col) in {Sensitivity.PERSONAL, Sensitivity.FINANCIAL}
+                    and access == ColumnAccess.VISIBLE
+                    and f"{key}.{col.column}" not in g.columns
+                ):
+                    access = ColumnAccess.MASKED
+                if access == ColumnAccess.HIDDEN:
+                    continue
+                col_q = _qi(col.column)
+                if access == ColumnAccess.MASKED:
+                    projected.append(
+                        f"facet_secure.mask_text(({col_q})::pg_catalog.text) AS {col_q}"
+                    )
+                else:
+                    projected.append(f"{col_q} AS {col_q}")
+
+            view_name = masked_view_name(g.group, exp.schema_name, exp.table)
+            view_fq = f"{_qi('facet_secure')}.{_qi(view_name)}"
+            if not projected:
+                lines.append(
+                    f"-- {g.group}: no selectable columns on {exp.schema_name}.{exp.table}"
+                )
+                lines.append(
+                    "DO $$ BEGIN "
+                    f"EXECUTE 'DROP VIEW IF EXISTS {view_fq}'; "
+                    "EXCEPTION WHEN insufficient_privilege THEN NULL; "
+                    "END $$;"
+                )
+                continue
+
+            pred = g.row_filters.get(key, "true")
+            pred_sql = _render_row_predicate(pred)
+            if mode == TableAccessMode.AGGREGATE_ONLY:
+                lines.append(
+                    f"-- aggregate_only for {g.group}: masked view granted; "
+                    "gateway rejects row projection"
+                )
+            cols_sql = ",\n  ".join(projected)
+            # CREATE OR REPLACE VIEW cannot drop columns (e.g. HIDDEN after MASKED).
+            # Drop first so re-apply after column tightenings or row-filter edits succeeds.
+            lines.append(
+                "DO $$ BEGIN "
+                f"EXECUTE 'DROP VIEW IF EXISTS {view_fq}'; "
+                "EXCEPTION WHEN insufficient_privilege THEN NULL; "
+                "END $$;"
+            )
+            lines.append(f"CREATE VIEW {view_fq}")
+            lines.append("WITH (security_barrier=true) AS")
+            lines.append(f"SELECT\n  {cols_sql}")
+            lines.append(f"FROM {fq}")
+            lines.append(f"WHERE ({pred_sql});")
+            lines.append(f"REVOKE ALL ON {view_fq} FROM PUBLIC;")
+            lines.append(f"GRANT SELECT ON {view_fq} TO {role};")
+
+            # Keep RLS policies on the base table as defence in depth for any
+            # residual grant. Views run as the view owner, so they do not use
+            # these policies; the WHERE above carries the group filter.
+            pol = f"facet_{_safe(g.group)}_{_safe(exp.table)}"
+            lines.append(f"DROP POLICY IF EXISTS {_qi(pol)} ON {fq};")
+            lines.append(
+                f"CREATE POLICY {_qi(pol)} ON {fq} FOR SELECT TO {role} USING ({pred_sql});"
+            )
+        lines.append("")
+
+    return "\n".join(lines) + "\n"
+
+
+def _render_row_predicate(pred: str) -> str:
+    pred_sql = pred
+    for token in ("region", "team_id", "tenant_id"):
+        pred_sql = pred_sql.replace(
+            f"{{user.{token}}}",
+            f"nullif(current_setting('facet.{token}', true), '')",
+        )
+    if "{user." in pred_sql:
+        return "false"
+    if "nullif(current_setting" in pred_sql:
+        pred_sql = pred_sql.replace(
+            "region = nullif(current_setting('facet.region', true), '')",
+            "(nullif(current_setting('facet.region', true), '') IS NOT NULL "
+            "AND region = nullif(current_setting('facet.region', true), ''))",
+        )
+    return pred_sql
+
+
+def _role_name(group: str) -> str:
+    return f"facet_g_{_safe(group)}"
+
+
+def _safe(value: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in value.lower())
+
+
+def _qi(ident: str) -> str:
+    return '"' + ident.replace('"', '""') + '"'
+
+
+def _grant_set_role(
+    role: str,
+    grantee: str | None = None,
+    *,
+    current_user: bool = False,
+    ignore_missing: bool = False,
+) -> str:
+    """Grant membership with SET privilege (required on Postgres 16+).
+
+    Falls back to a plain GRANT when WITH SET is unsupported (PG < 16).
+    """
+    role_lit = _sql_str(role)
+    if current_user:
+        with_set = f"format('GRANT %I TO CURRENT_USER WITH SET TRUE, INHERIT FALSE', {role_lit})"
+        plain = f"format('GRANT %I TO CURRENT_USER', {role_lit})"
+    else:
+        if not grantee:
+            raise ValueError("grantee required unless current_user=True")
+        grantee_lit = _sql_str(grantee)
+        with_set = (
+            f"format('GRANT %I TO %I WITH SET TRUE, INHERIT FALSE', {role_lit}, {grantee_lit})"
+        )
+        plain = f"format('GRANT %I TO %I', {role_lit}, {grantee_lit})"
+    extra = "WHEN undefined_object THEN NULL; " if ignore_missing else ""
+    return (
+        "DO $$ BEGIN "
+        f"EXECUTE {with_set}; "
+        "EXCEPTION WHEN syntax_error OR feature_not_supported THEN "
+        f"EXECUTE {plain}; "
+        f"{extra}"
+        "WHEN insufficient_privilege THEN NULL; "
+        "END $$;"
+    )
+
+
+def _sql_str(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"

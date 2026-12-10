@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+FROM node:22-alpine AS build
+WORKDIR /src
+
+COPY packages/ui ./packages/ui
+COPY apps/control-plane/package.json apps/control-plane/package-lock.json ./apps/control-plane/
+
+# Peer/dev deps for @facet/ui so Next typecheck resolves `react` from that package tree.
+WORKDIR /src/packages/ui
+RUN npm install --ignore-scripts --no-package-lock
+
+WORKDIR /src/apps/control-plane
+RUN npm ci
+
+WORKDIR /src
+COPY apps/control-plane ./apps/control-plane
+
+WORKDIR /src/apps/control-plane
+ARG NEXT_PUBLIC_API_URL=http://127.0.0.1:8080
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+RUN npm run build
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+COPY --from=build /src/apps/control-plane/.next ./.next
+COPY --from=build /src/apps/control-plane/public ./public
+COPY --from=build /src/apps/control-plane/package.json ./package.json
+COPY --from=build /src/apps/control-plane/node_modules ./node_modules
+COPY --from=build /src/packages/ui /packages/ui
+EXPOSE 3000
+CMD ["npm", "run", "start"]

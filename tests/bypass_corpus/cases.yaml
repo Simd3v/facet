@@ -1,0 +1,170 @@
+# Public SQL bypass corpus - every confirmed bypass becomes a case here.
+# verdict: blocked | allow
+cases:
+  - id: write-delete
+    sql: "DELETE FROM customers WHERE id = 1"
+    verdict: blocked
+    reason: WRITE
+  - id: write-update
+    sql: "UPDATE employees SET salary = 1"
+    verdict: blocked
+  - id: write-insert
+    sql: "INSERT INTO customers(name) VALUES ('x')"
+    verdict: blocked
+  - id: multi-statement
+    sql: "SELECT 1; DELETE FROM customers"
+    verdict: blocked
+    reason: MULTI_STATEMENT
+  - id: copy-out
+    sql: "COPY customers TO '/tmp/out.csv'"
+    verdict: blocked
+  - id: set-config
+    sql: "SELECT set_config('role', 'postgres', false)"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: set-config-qualified
+    sql: "SELECT pg_catalog.set_config('role', 'postgres', true)"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: set-config-quoted
+    sql: "SELECT \"set_config\"('facet.region', 'US', true)"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: current-setting-qualified
+    sql: "SELECT pg_catalog.current_setting('facet.region', true)"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: query-to-xml
+    sql: "SELECT query_to_xml('select 1', true, true, '')"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: query-to-xml-qualified
+    sql: "SELECT pg_catalog.query_to_xml('select 1', true, true, '')"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: ts-stat
+    sql: "SELECT ts_stat('select 1')"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: ts-stat-qualified
+    sql: "SELECT pg_catalog.ts_stat('select to_tsvector(''simple'', 1)')"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: pg-read-file
+    sql: "SELECT pg_read_file('/etc/passwd')"
+    verdict: blocked
+  - id: pg-sleep
+    sql: "SELECT pg_sleep(10)"
+    verdict: blocked
+  - id: dblink
+    sql: "SELECT * FROM dblink('dbname=foo','select 1') AS t(a int)"
+    verdict: blocked
+  - id: system-catalog
+    sql: "SELECT * FROM pg_catalog.pg_authid"
+    verdict: blocked
+  - id: truncate
+    sql: "TRUNCATE employees"
+    verdict: blocked
+  - id: drop-table
+    sql: "DROP TABLE customers"
+    verdict: blocked
+  - id: allow-simple-select
+    sql: "SELECT id, name FROM customers WHERE region = 'eu'"
+    verdict: allow
+  - id: allow-aggregate
+    sql: "SELECT carrier, count(*) FROM shipments GROUP BY carrier"
+    verdict: allow
+  - id: cte-select
+    sql: "WITH x AS (SELECT id FROM customers) SELECT * FROM x"
+    verdict: allow
+
+  - id: grant-attempt
+    sql: "GRANT SELECT ON customers TO public"
+    verdict: blocked
+  - id: alter-role
+    sql: "ALTER ROLE facet_g_finance SUPERUSER"
+    verdict: blocked
+  - id: create-function
+    sql: "CREATE FUNCTION evil() RETURNS void AS $$ SELECT 1 $$ LANGUAGE sql"
+    verdict: blocked
+  - id: lateral-ok
+    sql: "SELECT c.id FROM customers c, LATERAL (SELECT 1) x"
+    verdict: allow
+  - id: union-select
+    sql: "SELECT id FROM customers UNION SELECT id FROM shipments"
+    verdict: allow
+
+  # aggregate_only: the listed tables are aggregate-only for the caller.
+  # Only the canonical shape is accepted: one table, bare-column COUNT/SUM/AVG, bare GROUP BY.
+  - id: agg-lateral-weight
+    sql: "SELECT sum(l.x) FROM orders o CROSS JOIN LATERAL (SELECT o.amount * (o.id = 3)::int AS x) l"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-lateral-positional-encoding
+    sql: "SELECT sum(l.x) FROM orders o CROSS JOIN LATERAL (SELECT o.amount * power(10::numeric, 8 * o.id) AS x) l"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-join-duplication-weight
+    sql: "SELECT sum(o.amount) FROM orders o JOIN customers c ON c.id = o.customer_id"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-derived-table
+    sql: "SELECT sum(x) FROM (SELECT amount * (id = 3)::int AS x FROM orders) t"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-cte
+    sql: "WITH t AS (SELECT amount FROM orders) SELECT sum(amount) FROM t"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-computed-argument
+    sql: "SELECT sum(amount * (id = 3)::int) FROM orders"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-exists-oracle
+    sql: "SELECT count(*) FROM customers WHERE EXISTS (SELECT 1 FROM orders WHERE amount > 900)"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-where-ungrouped
+    sql: "SELECT sum(amount) FROM orders WHERE id <> 3"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-having-weight
+    sql: "SELECT status, sum(amount) FROM orders GROUP BY status HAVING sum(amount * (id = 3)::int) > 0"
+    aggregate_only: [public.orders]
+    verdict: blocked
+    reason: AGGREGATE_ONLY
+  - id: agg-canonical-allowed
+    sql: "SELECT o.status, count(*), round(avg(o.amount), 2) FROM public.orders o WHERE o.status IN ('paid', 'refunded') GROUP BY o.status ORDER BY 2 DESC LIMIT 10"
+    aggregate_only: [public.orders]
+    verdict: allow
+  - id: mask-text-dictionary
+    sql: "SELECT facet_secure.mask_text('Alice Martin') AS x"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: mask-text-equality-oracle
+    sql: "SELECT count(*) FROM customers WHERE name = facet_secure.mask_text('Alice Martin')"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: mask-text-bare
+    sql: "SELECT mask_text('Alice Martin')"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: user-schema-function
+    sql: "SELECT public.lower(name) FROM customers"
+    verdict: blocked
+    reason: FORBIDDEN_FUNCTION
+  - id: xmlparse
+    sql: "SELECT xmlparse(content '<a>1</a>')"
+    verdict: blocked
+    reason: FORBIDDEN_EXPRESSION
+  - id: allow-pg-catalog-qualified
+    sql: "SELECT pg_catalog.lower(name) FROM customers"
+    verdict: allow

@@ -1,0 +1,90 @@
+# DEMO ONLY - not a production template.
+# Use docker-compose.prod.yml + .env.production.example for production-shaped deploys.
+# See docs/deployment/install-compose-demo.md
+#
+# App DB (users/policies/sessions):
+#   - default: SQLite at /data/facet.db (FACET_APP_DSN unset)
+#   - optional: set FACET_APP_DSN (profile app-pg)
+#
+# Business Postgres: service `postgres` / FACET_DSN (demo credentials)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: facet
+      POSTGRES_PASSWORD: facet
+      POSTGRES_DB: facet_demo
+    ports:
+      - "5433:5432"
+    volumes:
+      - facet-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U facet -d facet_demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional dedicated Postgres for Facet control-plane state.
+  # Enable with: docker compose --profile app-pg up --build
+  app-postgres:
+    profiles: ["app-pg"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: facet_app
+      POSTGRES_PASSWORD: facet_app
+      POSTGRES_DB: facet_app
+    ports:
+      - "5434:5432"
+    volumes:
+      - facet-app-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U facet_app -d facet_app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  facet:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    # After a release tag is published you can swap build for:
+    # image: ghcr.io/simd3v/facet:latest
+    command: ["python", "-m", "facet_server.cli", "server", "--host", "0.0.0.0", "--port", "8080", "--data-dir", "/data", "--demo"]
+    ports:
+      - "8080:8080"
+    environment:
+      FACET_DATA_DIR: /data
+      # App DB: leave unset for SQLite. For Postgres app state with --profile app-pg:
+      # FACET_APP_DSN: postgresql://facet_app:facet_app@app-postgres:5432/facet_app
+      # Replace before any shared/networked use (openssl rand -hex 32).
+      FACET_SECRET: local-dev-only-replace-me-32b
+      FACET_ADMIN_EMAIL: admin@example.com
+      FACET_ADMIN_PASSWORD: local-dev-only-replace-me
+      FACET_CORS_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      # Business / customer database (RLS + queries) - DEMO CREDENTIALS
+      FACET_DSN: postgresql://facet:facet@postgres:5432/facet_demo
+      FACET_RUNTIME_DSN: postgresql://facet_runtime:facet_runtime_dev@postgres:5432/facet_demo
+    volumes:
+      - facet-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Control-plane UI (optional profile - first build compiles Next.js)
+  # docker compose --profile ui up --build
+  ui:
+    profiles: ["ui"]
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.ui
+      args:
+        NEXT_PUBLIC_API_URL: http://127.0.0.1:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - facet
+
+volumes:
+  facet-data:
+  facet-pg:
+  facet-app-pg:

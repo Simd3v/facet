@@ -1,0 +1,6 @@
+apiVersion: v2
+name: facet
+description: Facet OSS - governed Postgres MCP gateway + control plane
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,39 @@
+# Production-shaped template - does NOT start a business Postgres or demo secrets.
+# Copy .env.production.example → .env and fill in real values.
+# Docs: docs/deployment/install-compose-production.md
+#
+# Put a reverse proxy with TLS in front of the API (and the UI process you run separately).
+# This file runs API + gateway only; the control-plane UI is apps/control-plane.
+
+services:
+  facet:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    # When consuming a published release tag instead of building:
+    # image: ghcr.io/Simd3v/facet:${FACET_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      # Bind to loopback by default; expose via reverse proxy on the host.
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - .env
+    environment:
+      FACET_DATA_DIR: /data
+    volumes:
+      - facet-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  facet-data:
