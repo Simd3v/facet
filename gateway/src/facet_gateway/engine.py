@@ -63,8 +63,11 @@ class QueryEngine:
         demo_db: dict[str, list[dict[str, Any]]] | None = None,
         pg: PostgresPool | None = None,
         reveal_store: dict[str, Any] | None = None,
+        require_database: bool = False,
     ) -> None:
         self._bundle = bundle
+        # A server outside demo mode answers from a linked database or not at all.
+        self.require_database = require_database
         self.audit = audit
         self.mask_key = mask_key or b"facet-dev-key"
         self.demo_db = demo_db or {}
@@ -413,6 +416,17 @@ class QueryEngine:
                             "error": "MASK_UNAVAILABLE",
                             "message": msg,
                         }
+
+        if self.require_database and self.pg is None:
+            # Without a database there is nothing to answer from: say so instead of
+            # returning an empty result that reads like "no matching rows".
+            msg = "No database is linked to this workspace. Ask an admin to connect one."
+            await self._emit(
+                self._audit_event(
+                    principal, sql, exec_sql, "blocked", msg, intent, 0, tables=tables, error="NO_DATABASE"
+                )
+            )
+            return {"ok": False, "error": "NO_DATABASE", "message": msg, "intent": intent}
 
         try:
             rows, meta = await self._execute(exec_sql, principal)

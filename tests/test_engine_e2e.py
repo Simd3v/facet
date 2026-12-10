@@ -133,3 +133,15 @@ async def test_excluded_column_cannot_leave_under_an_alias(store: MemoryStore) -
     ):
         result = await engine.run_query(principal, sql)
         assert not result["ok"], sql
+
+
+@pytest.mark.asyncio
+async def test_without_a_database_queries_say_so() -> None:
+    from facet_core.policy.model import ConfigBundle, WorkspaceConfig
+    from facet_ext.interfaces import Principal
+
+    engine = QueryEngine(ConfigBundle(workspace=WorkspaceConfig()), require_database=True)
+    out = await engine.run_query(
+        Principal(id="u", email="u@x", groups=["team"], roles=["member"]), "SELECT 1 AS x"
+    )
+    assert out["ok"] is False and out["error"] == "NO_DATABASE"

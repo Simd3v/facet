@@ -141,3 +141,128 @@ async def apply_native_policies_best_effort(dsn: str, bundle: ConfigBundle) -> d
             "native_applied": False,
             "error": str(exc),
         }
+
+
+_TABLE_PRIVILEGES = {
+    "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN",
+}
+_FACET_ROLE_FILTER = "(rolname LIKE 'facet\\_g\\_%' OR rolname IN ('facet_runtime', 'facet_admin'))"
+
+
+async def remove_native_objects(dsn: str) -> dict:
+    """Take Facet out of a database: policies, views, helper schema, grants and roles.
+
+    Tables get back the row-level security flags and PUBLIC privileges they had
+    before Facet first changed them (``facet_secure.install_state``). Tables
+    changed by a Facet version that did not record that are left with row-level
+    security on when other policies remain, and are reported, since their
+    original PUBLIC privileges are unknown. Roles still used by another database
+    on the same server are kept and reported. Business data is never touched.
+    """
+    conn = await asyncpg.connect(dsn)
+    report: dict = {
+        "ok": True,
+        "policies_dropped": 0,
+        "tables_restored": [],
+        "tables_unknown": [],
+        "roles_dropped": [],
+        "roles_kept": [],
+    }
+    try:
+        async with conn.transaction():
+            states: dict[tuple[str, str], asyncpg.Record] = {}
+            if await conn.fetchval("SELECT to_regclass('facet_secure.install_state') IS NOT NULL"):
+                for row in await conn.fetch("SELECT * FROM facet_secure.install_state"):
+                    states[(row["schema_name"], row["table_name"])] = row
+
+            policies = await conn.fetch(
+                "SELECT schemaname, tablename, policyname FROM pg_catalog.pg_policies "
+                "WHERE policyname LIKE 'facet\\_%'"
+            )
+            touched = {(p["schemaname"], p["tablename"]) for p in policies} | set(states)
+            for p in policies:
+                await conn.execute(
+                    f"DROP POLICY IF EXISTS {_qi(p['policyname'])} "
+                    f"ON {_qi(p['schemaname'])}.{_qi(p['tablename'])}"
+                )
+            report["policies_dropped"] = len(policies)
+
+            for schema, table in sorted(touched):
+                exists = await conn.fetchval(
+                    "SELECT to_regclass($1) IS NOT NULL", f"{_qi(schema)}.{_qi(table)}"
+                )
+                if not exists:
+                    continue
+                fq = f"{_qi(schema)}.{_qi(table)}"
+                state = states.get((schema, table))
+                if state is not None and state["known"]:
+                    rls = "ENABLE" if state["had_rls"] else "DISABLE"
+                    force = "FORCE" if state["had_force_rls"] else "NO FORCE"
+                    await conn.execute(f"ALTER TABLE {fq} {rls} ROW LEVEL SECURITY")
+                    await conn.execute(f"ALTER TABLE {fq} {force} ROW LEVEL SECURITY")
+                    privileges = [p for p in state["public_privileges"] if p in _TABLE_PRIVILEGES]
+                    if privileges:
+                        await conn.execute(f"GRANT {', '.join(privileges)} ON {fq} TO PUBLIC")
+                    report["tables_restored"].append(f"{schema}.{table}")
+                else:
+                    others = await conn.fetchval(
+                        "SELECT count(*) FROM pg_catalog.pg_policies "
+                        "WHERE schemaname = $1 AND tablename = $2",
+                        schema,
+                        table,
+                    )
+                    if not others:
+                        await conn.execute(f"ALTER TABLE {fq} DISABLE ROW LEVEL SECURITY")
+                    report["tables_unknown"].append(f"{schema}.{table}")
+
+            await conn.execute("DROP SCHEMA IF EXISTS facet_secure CASCADE")
+
+            roles = [
+                r["rolname"]
+                for r in await conn.fetch(
+                    f"SELECT rolname FROM pg_catalog.pg_roles WHERE {_FACET_ROLE_FILTER} ORDER BY rolname"
+                )
+            ]
+            for role in roles:
+                await _revoke_everything_here(conn, role)
+
+        # Roles live in the whole server: drop each on its own, keep those another
+        # database still uses.
+        for role in roles:
+            try:
+                async with conn.transaction():
+                    await conn.execute(f"DROP ROLE IF EXISTS {_qi(role)}")
+                report["roles_dropped"].append(role)
+            except asyncpg.PostgresError:
+                report["roles_kept"].append(role)
+        return report
+    finally:
+        await conn.close()
+
+
+async def _revoke_everything_here(conn: asyncpg.Connection, role: str) -> None:
+    """Revoke what ``role`` was granted in this database (tables, views, schemas, functions)."""
+    rq = _qi(role)
+    rels = await conn.fetch(
+        "SELECT n.nspname, c.relname FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "CROSS JOIN LATERAL aclexplode(c.relacl) a "
+        "WHERE a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = $1) "
+        "GROUP BY 1, 2",
+        role,
+    )
+    for r in rels:
+        await conn.execute(f"REVOKE ALL ON {_qi(r['nspname'])}.{_qi(r['relname'])} FROM {rq}")
+    schemas = await conn.fetch(
+        "SELECT n.nspname FROM pg_catalog.pg_namespace n "
+        "CROSS JOIN LATERAL aclexplode(n.nspacl) a "
+        "WHERE a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = $1) "
+        "GROUP BY 1",
+        role,
+    )
+    for r in schemas:
+        await conn.execute(f"REVOKE ALL ON SCHEMA {_qi(r['nspname'])} FROM {rq}")
+
+
+def _qi(ident: str) -> str:
+    return '"' + ident.replace('"', '""') + '"'

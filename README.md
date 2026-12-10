@@ -73,7 +73,7 @@ Production hardening: **[Deployment guide](./docs/deployment/README.md)**.
 
 | Capability | Detail |
 | --- | --- |
-| Native Postgres RLS | Roles, grants, `FORCE ROW LEVEL SECURITY` |
+| Native Postgres RLS | Roles, masked views, grants, row-level security; removable on disconnect |
 | Deny by default | Tables stay invisible to AI until you share them |
 | Column + row rules | Allow / mask / hide · group filters |
 | MCP + REST | Claude Code, Cursor, Claude Desktop, HTTP |
@@ -100,7 +100,7 @@ Facet sits in front of **your Postgres**. Dig deeper in the [architecture](./doc
 
 - Facet refuses a superuser login. After you install the rules, AI queries run as roles that receive `SELECT` only on the tables you opened.
 - A remote database requires `sslmode=verify-full`. A database on localhost can omit it.
-- The saved URL is encrypted with `FACET_SECRET` before it is written down. Use at least 16 random characters. Disconnect deletes that saved login.
+- The saved URL is encrypted with `FACET_SECRET` before it is written down. Use at least 16 random characters. Disconnect deletes that saved login, and can also remove Facet's roles, views and policies from the database.
 
 ---
 

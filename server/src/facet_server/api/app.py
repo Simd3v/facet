@@ -726,6 +726,10 @@ class LinkBody(BaseModel):
     dsn: str
 
 
+class UnlinkBody(BaseModel):
+    remove_facet_objects: bool = False
+
+
 class SchemaSelectBody(BaseModel):
     schemas: list[str] = Field(default_factory=lambda: ["public"])
 
@@ -1164,9 +1168,42 @@ def create_app(
         }
 
     @app.post("/connections/unlink")
-    async def unlink_database(authorization: str | None = Header(default=None)) -> dict:
-        """Forget the saved database login and close the pool."""
+    async def unlink_database(
+        body: UnlinkBody | None = None, authorization: str | None = Header(default=None)
+    ) -> dict:
+        """Forget the saved database login and close the pool.
+
+        With ``remove_facet_objects``, first take Facet's roles, views, policies and
+        helper schema out of the database and restore the tables as they were. If
+        that fails, the database stays linked so the admin can retry or choose.
+        """
         await _req_principal(app, authorization, roles=["admin"])
+        removed: dict | None = None
+        if body is not None and body.remove_facet_objects and app.state.runtime.dsn:
+            import asyncpg
+
+            from facet_server.native_apply import remove_native_objects
+
+            try:
+                removed = await remove_native_objects(app.state.runtime.dsn)
+            except asyncpg.InsufficientPrivilegeError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The saved login cannot remove Facet's roles and policies, so the "
+                        "database is still linked. Use the login that applied the rules, "
+                        "or disconnect without removing them."
+                    ),
+                ) from exc
+            except (asyncpg.PostgresError, OSError) as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Could not remove Facet from the database, so it is still linked: {exc}",
+                ) from exc
+            ws = app.state.store.bundle.workspace
+            ws.enforcement_mode = "gateway_only"
+            ws.last_native_sync_at = None
+            _persist_store(app)
         old = app.state.runtime.pg
         if old is not None:
             try:
@@ -1178,7 +1215,7 @@ def create_app(
         if getattr(app.state, "engine", None) is not None:
             app.state.engine.pg = None
         app.state.store.set_business_dsn(None)
-        return {"ok": True, "dsn_configured": False}
+        return {"ok": True, "dsn_configured": False, "facet_objects_removed": removed}
 
     @app.get("/connections/schemas")
     async def list_schemas(authorization: str | None = Header(default=None)) -> dict:

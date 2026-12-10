@@ -103,5 +103,6 @@ async def build_runtime(
         demo_db=(store.demo_rows if pg is None and demo else None) or None,
         pg=pg,
         reveal_store=reveal,
+        require_database=not demo,
     )
     return Runtime(store=store, auth=auth, engine=engine, dsn=boot_dsn, pg=pg)

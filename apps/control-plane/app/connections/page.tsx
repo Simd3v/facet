@@ -75,6 +75,8 @@ export default function ConnectionsPage() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [revealDsn, setRevealDsn] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [removeObjects, setRemoveObjects] = useState(true);
   const [dsn, setDsn] = useState("");
   const [busy, setBusy] = useState(false);
   const [syncPhase, setSyncPhase] = useState<"idle" | "loading" | "success" | "error">("idle");
@@ -153,8 +155,33 @@ export default function ConnectionsPage() {
     setError(null);
     setMessage(null);
     try {
-      await api("/connections/unlink", { method: "POST", body: "{}" });
-      setMessage("Database disconnected. The saved login was deleted.");
+      const res = await api<{
+        facet_objects_removed?: {
+          tables_restored?: string[];
+          tables_unknown?: string[];
+          roles_kept?: string[];
+        } | null;
+      }>("/connections/unlink", {
+        method: "POST",
+        body: JSON.stringify({ remove_facet_objects: removeObjects }),
+      });
+      const removed = res.facet_objects_removed;
+      const notes: string[] = ["Database disconnected. The saved login was deleted."];
+      if (removed) {
+        notes.push(
+          `Facet's roles, views and policies were removed; ${removed.tables_restored?.length ?? 0} table(s) are back as they were.`,
+        );
+        if (removed.tables_unknown?.length) {
+          notes.push(
+            `Check access to ${removed.tables_unknown.join(", ")}: an earlier Facet version changed them without recording how they were.`,
+          );
+        }
+        if (removed.roles_kept?.length) {
+          notes.push(`Kept roles another database still uses: ${removed.roles_kept.join(", ")}.`);
+        }
+      }
+      setMessage(notes.join(" "));
+      setDisconnectOpen(false);
       setRevealDsn(false);
       await load();
     } catch (err) {
@@ -314,7 +341,7 @@ export default function ConnectionsPage() {
               <Button type="button" variant="ghost" onClick={() => setEditOpen(true)}>
                 Edit connection
               </Button>
-              <Button type="button" variant="ghost" onClick={disconnect} disabled={busy}>
+              <Button type="button" variant="ghost" onClick={() => setDisconnectOpen(true)} disabled={busy}>
                 Disconnect
               </Button>
               <button
@@ -326,6 +353,34 @@ export default function ConnectionsPage() {
               </button>
               <span className="muted mono db-dsn">{maskedDsn(status?.dsn_display)}</span>
             </div>
+            {disconnectOpen ? (
+              <div className="panel stack" role="group" aria-label="Disconnect the database">
+                <strong>Disconnect this database?</strong>
+                <label className="row" style={{ alignItems: "flex-start", gap: "0.5rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={removeObjects}
+                    onChange={(e) => setRemoveObjects(e.target.checked)}
+                  />
+                  <span>
+                    Also remove Facet from the database: its roles, views and policies, and put the
+                    tables&apos; row security and public access back as they were. Your data is not
+                    touched.
+                  </span>
+                </label>
+                <p className="muted" style={{ margin: 0 }}>
+                  AI clients stop getting answers until a database is linked again.
+                </p>
+                <div className="row">
+                  <Button type="button" variant="danger" onClick={disconnect} disabled={busy}>
+                    {busy ? "Disconnecting…" : "Disconnect"}
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={() => setDisconnectOpen(false)} disabled={busy}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </section>
 
           {status?.needs_capable_dsn ? (
