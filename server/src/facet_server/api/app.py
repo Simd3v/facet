@@ -3368,43 +3368,52 @@ async def _reveal_fetch_clear(app: FastAPI, principal: Any, stored: dict[str, An
     )
     if not dsn:
         return None
-    data_group = None
     if "admin" in (principal.roles or []) and "workspace_admins" in groups:
-        data_group = "workspace_admins"
-    elif len(groups) == 1:
-        data_group = groups[0]
+        check_groups = ["workspace_admins"]
+    else:
+        check_groups = [g for g in groups if g]
+    if not check_groups:
+        return None
+    attrs = [
+        (f"facet.{key}", str(value))
+        for key, value in (principal.attributes or {}).items()
+        if ident.match(str(key))
+    ]
     conn = await asyncpg.connect(dsn)
     try:
-        for key, value in (principal.attributes or {}).items():
-            if not ident.match(str(key)):
-                continue
-            await conn.execute(
-                "SELECT set_config($1, $2, true)",
-                f"facet.{key}",
-                str(value),
-            )
-        if data_group:
-            check_role = role_for_group(data_group)
-            view = quote_view_ident(data_group, schema, table)
+        # The row must be visible to the person today, through at least one
+        # of their groups. Each check runs in its own transaction: SET LOCAL
+        # and set_config(..., true) only apply inside one.
+        visible = False
+        for group in check_groups:
             try:
-                await conn.execute("SET LOCAL ROLE " + check_role)
-                visible = await conn.fetchval(
-                    f'SELECT 1 FROM {view} WHERE "{pk_column}" = $1 LIMIT 1',
-                    pk_value,
-                )
-                if not visible:
-                    return None
+                async with conn.transaction(readonly=True):
+                    for name, value in attrs:
+                        await conn.execute("SELECT set_config($1, $2, true)", name, value)
+                    await conn.execute("SET LOCAL ROLE " + role_for_group(group))
+                    view = quote_view_ident(group, schema, table)
+                    visible = bool(
+                        await conn.fetchval(
+                            f'SELECT 1 FROM {view} WHERE "{pk_column}" = $1 LIMIT 1',
+                            pk_value,
+                        )
+                    )
             except Exception:  # noqa: BLE001
-                return None
-        try:
-            await conn.execute("SET LOCAL ROLE facet_admin")
-        except Exception:  # noqa: BLE001
-            await conn.execute("RESET ROLE")
-            await conn.execute("SET LOCAL row_security = off")
-        return await conn.fetchval(
-            f'SELECT "{column}" FROM "{schema}"."{table}" WHERE "{pk_column}" = $1 LIMIT 1',
-            pk_value,
-        )
+                visible = False
+            if visible:
+                break
+        if not visible:
+            return None
+        async with conn.transaction(readonly=True):
+            try:
+                async with conn.transaction():
+                    await conn.execute("SET LOCAL ROLE facet_admin")
+            except Exception:  # noqa: BLE001
+                await conn.execute("SET LOCAL row_security = off")
+            return await conn.fetchval(
+                f'SELECT "{column}" FROM "{schema}"."{table}" WHERE "{pk_column}" = $1 LIMIT 1',
+                pk_value,
+            )
     finally:
         await conn.close()
 
