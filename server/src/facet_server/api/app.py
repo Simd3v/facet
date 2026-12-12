@@ -3404,12 +3404,8 @@ async def _reveal_fetch_clear(app: FastAPI, principal: Any, stored: dict[str, An
                 break
         if not visible:
             return None
+        # Visible to the person: read the clear value with the setup login.
         async with conn.transaction(readonly=True):
-            try:
-                async with conn.transaction():
-                    await conn.execute("SET LOCAL ROLE facet_admin")
-            except Exception:  # noqa: BLE001
-                await conn.execute("SET LOCAL row_security = off")
             return await conn.fetchval(
                 f'SELECT "{column}" FROM "{schema}"."{table}" WHERE "{pk_column}" = $1 LIMIT 1',
                 pk_value,
