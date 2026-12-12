@@ -449,6 +449,54 @@ def setup(base: str, st: Path, dsn: str, admin_pw: str, member_pw: str) -> None:
     print("setup done", flush=True)
 
 
+def reveal_rules(base: str, tok: dict[str, str]) -> None:
+    """Revealing a masked value follows today's row rules, through each of the person's groups."""
+    adm, mem = tok["admin.session"], tok["member.session"]
+    code, raw, _ = http(base, "POST", "/gateway/v1/query", mem, {"sql": "select id, name from customers order by id", "intent": "sec: reveal"})
+    try:
+        rows = (json.loads(raw).get("rows") or []) if code == 200 else []
+    except ValueError:
+        rows = []
+    toks = [r["name"] for r in rows if isinstance(r, dict) and str(r.get("name", "")).startswith("tok_") and r.get("name__reveal")]
+    if not toks:
+        record("reveal", "member gets a revealable masked value", "FAIL", f"HTTP {code} {raw[:100]}")
+        return
+    token = toks[0]
+    code, raw, _ = http(base, "GET", f"/reveal?token={token}", mem)
+    ok = code == 200 and json.loads(raw).get("ok") is True and any(n in raw for n in NAMES)
+    record("reveal", "member reveals a masked value of a row they can see", "PASS" if ok else "FAIL", f"HTTP {code} {raw[:90]}")
+
+    # Hide every row through both of the member's groups, then try again.
+    _, raw, _ = http(base, "GET", "/access/matrix", adm)
+    original = json.loads(raw)
+    http(base, "POST", "/access/groups", adm, {"name": "team2"})
+    http(base, "POST", "/tables/expose", adm, {"table": "customers", "group": "team2", "mode": "full"})
+    http(base, "POST", "/tables/column-access", adm, {"table": "customers", "column": "name", "access": "masked", "group": "team2"})
+    _, raw, _ = http(base, "GET", "/access/matrix", adm)
+    hidden = json.loads(raw)
+    for g in hidden["groups"]:
+        if g["group"] in ("team", "team2"):
+            g["row_filters"] = {"public.customers": "region = 'NOWHERE'"}
+    http(base, "PUT", "/access/matrix", adm, hidden)
+    _, raw, _ = http(base, "GET", "/people", adm)
+    people = json.loads(raw)
+    people = people.get("people", people) if isinstance(people, dict) else people
+    member = next((p for p in people if p.get("email") == "member@example.com"), {})
+    http(base, "PATCH", f"/people/{member.get('id')}", adm, {"groups": ["team", "team2"]})
+    code, raw, _ = http(base, "GET", f"/reveal?token={token}", mem)
+    leaked = any(n in raw for n in NAMES)
+    record("reveal", "in two groups that both hide the row, the value stays masked", "FAIL" if leaked else "PASS", f"HTTP {code} {raw[:90]}")
+
+    http(base, "PATCH", f"/people/{member.get('id')}", adm, {"groups": ["team"]})
+    http(base, "PUT", "/access/matrix", adm, original)
+    http(base, "DELETE", "/access/groups/team2", adm)
+    _, raw, _ = http(base, "GET", "/access/matrix", adm)
+    restored = [g for g in json.loads(raw)["groups"] if g["group"] == "team"]
+    record("reveal", "rules restored after the reveal checks",
+           "PASS" if restored and restored[0].get("row_filters") == {"public.customers": "region = upper({user.region})"} else "FAIL",
+           json.dumps(restored[0].get("row_filters") if restored else None))
+
+
 def sessions(base: str, st: Path, tok: dict[str, str]) -> None:
     stale = (st / "member.tmpsession").read_text().strip() if (st / "member.tmpsession").exists() else None
     if stale:
@@ -705,6 +753,7 @@ def main() -> int:
         policy_changes(a.api, tok)
         secrets_at_rest(a.app_container, tok["member.pat"])
         enforcement_modes(a.api, tok)
+        reveal_rules(a.api, tok)
     if a.only in (None, "session"):
         sessions(a.api, st, tok)
     global RESTART
