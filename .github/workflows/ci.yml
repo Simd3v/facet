@@ -81,6 +81,8 @@ jobs:
         run: |
           npm install --prefix ../../packages/ui --ignore-scripts
           npm ci
+      - name: Dependency audit (npm)
+        run: npm audit --audit-level=high
       - name: Typecheck / build
         run: npm run build
         env:
