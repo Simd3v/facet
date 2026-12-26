@@ -1,8 +1,15 @@
 # Facet
 
-**Governed Postgres access for AI tools.**
+**Don't give your AI agent your database password.**
+
+Governed Postgres access for AI tools: native row-level security, column
+masking and deny-by-default, enforced inside Postgres, over MCP and REST.
 
 Let anyone ask your database from Claude or Cursor - and only ever send the model what they are allowed to see.
+
+<p align="center">
+  <img src="docs/images/facet-demo.gif" alt="Facet masks salaries and refuses unshared tables" width="880" />
+</p>
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![GitHub](https://img.shields.io/badge/github-Simd3v%2Ffacet-181717?logo=github)](https://github.com/Simd3v/facet)
