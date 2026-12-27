@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.simd3v/facet",
+  "description": "Don't give your AI agent your database password. Governed Postgres access over MCP.",
+  "repository": {
+    "url": "https://github.com/Simd3v/facet",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/simd3v/facet:0.1.0",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}
