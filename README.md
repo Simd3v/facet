@@ -13,6 +13,7 @@ Let anyone ask your database from Claude or Cursor - and only ever send the mode
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![GitHub](https://img.shields.io/badge/github-Simd3v%2Ffacet-181717?logo=github)](https://github.com/Simd3v/facet)
+[![Simd3v/facet MCP server](https://glama.ai/mcp/servers/Simd3v/facet/badges/score.svg)](https://glama.ai/mcp/servers/Simd3v/facet)
 
 <a href="https://www.producthunt.com/posts/facet-99?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-facet" target="_blank"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1372926&theme=light" alt="Facet on Product Hunt" width="250" height="54" /></a>
 
